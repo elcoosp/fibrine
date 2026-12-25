@@ -1,0 +1,10 @@
+namespace fibrine.verify
+
+// Exhaustive proof for the Fugue sequence: every subset of the four-node universe on both
+// replicas, deletions on either side, merges in either direction. A pass is Proof.Proved.
+
+test "convergence proof: Fugue text sequence" {
+    let sp = verify.spec<FugueModel, FugueState, FugueAct>(FugueModel {})
+    let space = sp.explore(.{ name: "fugue-convergence" })
+    assert space.states_len() > 100u64
+}

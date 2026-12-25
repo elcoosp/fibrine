@@ -1,0 +1,140 @@
+namespace fibrine.text
+
+/// Two replicas exchange their operations both ways.
+priv fn fugue_exchange(mut a: FugueReplica, mut b: FugueReplica, oa: Vec<FugueOp>, ob: Vec<FugueOp>) {
+    FugueReplica.apply(mut a, ob)
+    FugueReplica.apply(mut b, oa)
+}
+
+test "fugue: sequential typing replicates through operations" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "hello")
+    FugueReplica.apply(mut b, oa)
+    assert FugueReplica.text(b.clone()) == "hello"
+    let ob: Vec<FugueOp> = FugueReplica.insert(mut b, 5u64, " world")
+    FugueReplica.apply(mut a, ob)
+    assert FugueReplica.text(a.clone()) == "hello world"
+    assert FugueReplica.text(b.clone()) == "hello world"
+}
+
+test "fugue: concurrent block inserts at the same position never interleave" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abc")
+    let ob: Vec<FugueOp> = FugueReplica.insert(mut b, 0u64, "xyz")
+    fugue_exchange(mut a, mut b, oa, ob)
+    let t: str = FugueReplica.text(a.clone())
+    assert t == FugueReplica.text(b.clone())
+    assert t == "abcxyz" || t == "xyzabc"
+}
+
+test "fugue: concurrent block inserts in the middle never interleave" {
+    let base: FugueReplica = FugueReplica.new(1u32)
+    let seed: Vec<FugueOp> = FugueReplica.insert(mut base, 0u64, "ZW")
+    let a: FugueReplica = FugueReplica.new(2u32)
+    let b: FugueReplica = FugueReplica.new(3u32)
+    FugueReplica.apply(mut a, seed)
+    FugueReplica.apply(mut b, seed)
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, 1u64, "ab")
+    let ob: Vec<FugueOp> = FugueReplica.insert(mut b, 1u64, "xy")
+    fugue_exchange(mut a, mut b, oa, ob)
+    let t: str = FugueReplica.text(a.clone())
+    assert t == FugueReplica.text(b.clone())
+    assert t == "ZabxyW" || t == "ZxyabW"
+}
+
+test "fugue: insert at the start while the other replica appends stays ordered" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "mid")
+    FugueReplica.apply(mut b, oa)
+    let oa2: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "start-")
+    let ob2: Vec<FugueOp> = FugueReplica.insert(mut b, 3u64, "-end")
+    fugue_exchange(mut a, mut b, oa2, ob2)
+    assert FugueReplica.text(a.clone()) == "start-mid-end"
+    assert FugueReplica.text(a.clone()) == FugueReplica.text(b.clone())
+}
+
+test "fugue: concurrent deletes converge" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abcdef")
+    FugueReplica.apply(mut b, oa)
+    let da: Vec<FugueOp> = FugueReplica.delete(mut a, 0u64, 2u64)
+    let db: Vec<FugueOp> = FugueReplica.delete(mut b, 4u64, 2u64)
+    fugue_exchange(mut a, mut b, da, db)
+    assert FugueReplica.text(a.clone()) == "cd"
+    assert FugueReplica.text(a.clone()) == FugueReplica.text(b.clone())
+}
+
+test "fugue: unicode scalars count and round-trip" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let _o: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "héllo→")
+    assert FugueReplica.len(a.clone()) == 6u64
+    assert FugueReplica.text(a.clone()) == "héllo→"
+}
+
+test "fugue: state merge is idempotent and commutative" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let _oa: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "left")
+    let _ob: Vec<FugueOp> = FugueReplica.insert(mut b, 0u64, "right")
+    let m1: Fugue = Fugue.merge(a.fugue.clone(), b.fugue.clone())
+    let m2: Fugue = Fugue.merge(b.fugue.clone(), a.fugue.clone())
+    assert m1 == m2
+    assert Fugue.merge(m1.clone(), m1.clone()) == m1
+    assert Fugue.text(m1) == "leftright" || Fugue.text(m1) == "rightleft"
+}
+
+test "fugue: repeated delivery is idempotent" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "fibrine")
+    let before: str = FugueReplica.text(a.clone())
+    FugueReplica.apply(mut a, ops.clone())
+    FugueReplica.apply(mut a, ops)
+    assert FugueReplica.text(a.clone()) == before
+    assert FugueReplica.len(a.clone()) == 7u64
+}
+
+/// Deterministic 64-bit LCG so a seeded test is reproducible.
+@overflow(wrap)
+priv fn lcg_next(state: u64) -> u64 {
+    (state * 6364136223846793005u64 + 1442695040888963407u64)
+}
+
+/// A block of `len` letters derived from `salt`.
+priv fn block_of(salt: u64, len: u64) -> str {
+    let bytes: Vec<u8> = []
+    let st: u64 = salt
+    for _i in 0..len {
+        st = lcg_next(st)
+        bytes.push((65u32 + ((st >> 33u64) % 26u64).to_u32()).to_u8())
+    }
+    std.text.from_utf8(bytes) ?? "x"
+}
+
+test "fugue: non-interleaving holds for random concurrent blocks" (seed: u64) {
+    let s0: u64 = lcg_next(seed + 1u64)
+    let base_len: u64 = 1u64 + (s0 % 4u64)
+    let base: FugueReplica = FugueReplica.new(1u32)
+    let base_ops: Vec<FugueOp> = FugueReplica.insert(mut base, 0u64, block_of(s0 + 7u64, base_len))
+    let a: FugueReplica = FugueReplica.new(2u32)
+    let b: FugueReplica = FugueReplica.new(3u32)
+    FugueReplica.apply(mut a, base_ops.clone())
+    FugueReplica.apply(mut b, base_ops)
+    let sa: u64 = lcg_next(s0 + 13u64)
+    let sb: u64 = lcg_next(s0 + 29u64)
+    let pos_a: u64 = sa % (base_len + 1u64)
+    let pos_b: u64 = sb % (base_len + 1u64)
+    let blk_a: str = block_of(sa, 2u64 + (sa % 3u64))
+    let blk_b: str = block_of(sb, 2u64 + (sb % 3u64))
+    let oa: Vec<FugueOp> = FugueReplica.insert(mut a, pos_a, blk_a.clone())
+    let ob: Vec<FugueOp> = FugueReplica.insert(mut b, pos_b, blk_b.clone())
+    fugue_exchange(mut a, mut b, oa, ob)
+    let t: str = FugueReplica.text(a.clone())
+    assert t == FugueReplica.text(b.clone())
+    // Each typed block is still one contiguous run in the merged text.
+    assert t.contains(blk_a)
+    assert t.contains(blk_b)
+}

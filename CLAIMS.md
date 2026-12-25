@@ -10,13 +10,14 @@ Every claim below names where it is checked. A claim without a check is not made
 | PN-counter same laws | `fibrine.verify`: `PN-counter` | proven |
 | LWW-map same laws | `fibrine.verify`: `LWW-map` | proven |
 | RGA text sequence same laws over the 4-node universe | `fibrine.verify`: `RGA text sequence` | proven |
+| Fugue text sequence (maximal non-interleaving) same laws | `fibrine.verify`: `Fugue text sequence` | proven |
+| Fugue: concurrent block inserts stay contiguous (non-interleaving) | `fibrine.text` tests `fugue: concurrent block inserts … never interleave` + seeded property test | tested |
 | Sync: a peer receives exactly the operations it lacks (Merkle range reconciliation) | `fibrine.sync` tests + `fibrine.verify.reconcile` | tested |
 | Sync: dropped, duplicated and reordered messages still converge | `fibrine.sync` test `dropped, duplicated and reordered deliveries still converge` | tested |
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
 | No `unsafe`, no FFI, no GC in library packages | `caps: []` in every `package.blood`; zero `unsafe` in sources | inspected |
-| Fugue-optimal non-interleaving text ordering | — | **not claimed yet** (W2 open) |
 | Linearizability of the sync protocol | — | **not claimed yet** (W7 open) |
 | OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
 | A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |

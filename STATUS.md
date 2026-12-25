@@ -22,7 +22,8 @@ root cause is fixed and the proof re-runs.
 | G1 PN-counter convergence | W1 | green | `Proof.Proved` — `pncounter-convergence` |
 | G1 LWW-map convergence | W1 | green | `Proof.Proved` — `lwwmap-convergence` |
 | G2 RGA text convergence | W2 | green | `Proof.Proved` — `rga-convergence` |
-| G2 Fugue non-interleaving | W2 | open | W2 follow-up |
+| G2 Fugue convergence | W2 | green | `Proof.Proved` — `fugue-convergence` |
+| G2 Fugue non-interleaving | W2 | green | `fugue: concurrent block inserts … never interleave` + seeded property test (seeds 0..7) |
 | G3 doc merge converges | W3 | green | `fibrine.doc` tests |
 | G3 Peritext marks | W3 | open | not started |
 | G4 Merkle sync converges | W4 | green | `fibrine.sync` tests |

@@ -20,10 +20,10 @@ waves:
     status: "done"
   - id: "W2"
     days: 5
-    title: "fibrine.text"
+    title: "fibrine.text (RGA + Fugue)"
     depends_on: ["W1"]
-    gate: "RGA convergence Proof.Proved; sequence tests"
-    status: "partial"
+    gate: "RGA and Fugue convergence Proof.Proved; non-interleaving property test"
+    status: "done"
   - id: "W3"
     days: 4
     title: "fibrine.doc + richtext"
@@ -78,13 +78,14 @@ waves:
 - **G1**: `Proof.Proved` for every core CRDT (commutativity, idempotence, associativity,
   convergence). See `fibrine.verify/core_models.blood`.
 
-### W2 — `fibrine.text` (5 j) — **partial**
+### W2 — `fibrine.text` (5 j) — **done**
 
-- Done: RGA sequence (`Rga`, `TextReplica`, `TextOp`), stable positions, tombstones, canonical
-  order independent of arrival order, `Proof.Proved` convergence on the 4-node model.
-- Remaining: Fugue-optimal ordering (maximal non-interleaving, Weidner et al. 2023) layered over
-  the same node model; rope/b-tree storage for O(log n) edits; non-interleaving property test.
-- **G2**: RGA `Proof.Proved` (reached); Fugue property tape (open).
+- RGA sequence (`Rga`, `TextReplica`, `TextOp`) — canonical order independent of arrival order.
+- Fugue sequence (`Fugue`, `FugueReplica`, `FugueOp`) — maximal non-interleaving ordering
+  (Weidner et al. 2023): left/right origins, tree traversal, sibling order by id descending.
+- Stable positions, tombstones, `Proof.Proved` convergence for both models, seeded
+  non-interleaving property test.
+- Remaining (perf): rope/b-tree storage for O(log n) edits.
 
 ### W3 — `fibrine.doc` + `fibrine.richtext` (4 j) — **partial**
 

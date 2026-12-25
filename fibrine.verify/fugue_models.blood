@@ -1,0 +1,144 @@
+/// fibrine.verify — convergence model for `fibrine.text.Fugue`.
+namespace fibrine.verify
+
+/// Node `n` of the fixed four-node universe: a root, its right child, its left child, and a
+/// child anchored to both a left and a right origin.
+pub fn fugue_node(n: u8) -> fibrine.text.FugueChar {
+    let root: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    let left_child: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 1u64, 1u64)
+    match n {
+        0u8 => fibrine.text.FugueChar { id: root, left: Option.None, right: Option.None, ch: 97u32, deleted: false },
+        1u8 => fibrine.text.FugueChar {
+            id: fibrine.core.OpId.new(1u32, 2u64, 2u64),
+            left: Option.Some(root),
+            right: Option.None,
+            ch: 98u32,
+            deleted: false,
+        },
+        2u8 => fibrine.text.FugueChar {
+            id: left_child,
+            left: Option.None,
+            right: Option.Some(root),
+            ch: 99u32,
+            deleted: false,
+        },
+        _ => fibrine.text.FugueChar {
+            id: fibrine.core.OpId.new(2u32, 2u64, 2u64),
+            left: Option.Some(root),
+            right: Option.Some(left_child),
+            ch: 100u32,
+            deleted: false,
+        },
+    }
+}
+
+@derive(Eq, Hash)
+pub struct FugueState {
+    pub a: fibrine.text.Fugue
+    pub b: fibrine.text.Fugue
+    pub a_got_b: bool
+    pub b_got_a: bool
+}
+
+@derive(Copy, Eq, Hash)
+pub enum FugueAct {
+    InsertA { node: u8 }
+    InsertB { node: u8 }
+    DeleteA { node: u8 }
+    DeleteB { node: u8 }
+    MergeAB
+    MergeBA
+}
+
+@derive(Copy)
+pub struct FugueModel {}
+
+impl verify.Named<FugueAct> for FugueModel {
+    fn action_name(_m: Self, a: FugueAct) -> str {
+        match a {
+            FugueAct.InsertA { node } => "insertA ${node}",
+            FugueAct.InsertB { node } => "insertB ${node}",
+            FugueAct.DeleteA { node } => "deleteA ${node}",
+            FugueAct.DeleteB { node } => "deleteB ${node}",
+            FugueAct.MergeAB => "mergeAB",
+            FugueAct.MergeBA => "mergeBA",
+        }
+    }
+}
+
+pub fn fugue_step(s: FugueState, a: FugueAct) -> Option<FugueState> {
+    match a {
+        FugueAct.InsertA { node } => {
+            let na: fibrine.text.Fugue = s.a.clone()
+            fibrine.text.Fugue.integrate(mut na, fugue_node(node))
+            Option.Some(FugueState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        FugueAct.InsertB { node } => {
+            let nb: fibrine.text.Fugue = s.b.clone()
+            fibrine.text.Fugue.integrate(mut nb, fugue_node(node))
+            Option.Some(FugueState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        FugueAct.DeleteA { node } => {
+            let na: fibrine.text.Fugue = s.a.clone()
+            fibrine.text.Fugue.apply(mut na, fibrine.text.FugueOp.Delete { target: fugue_node(node).id })
+            Option.Some(FugueState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        FugueAct.DeleteB { node } => {
+            let nb: fibrine.text.Fugue = s.b.clone()
+            fibrine.text.Fugue.apply(mut nb, fibrine.text.FugueOp.Delete { target: fugue_node(node).id })
+            Option.Some(FugueState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        FugueAct.MergeAB => Option.Some(FugueState {
+            a: fibrine.text.Fugue.merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        FugueAct.MergeBA => Option.Some(FugueState {
+            a: s.a.clone(),
+            b: fibrine.text.Fugue.merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+    }
+}
+
+pub fn fugue_check(s: FugueState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.a.clone(), s.b.clone())
+    let ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.b.clone(), s.a.clone())
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("commutativity")))
+    }
+    if fibrine.text.Fugue.merge(s.a.clone(), s.a.clone()) != s.a || fibrine.text.Fugue.merge(s.b.clone(), s.b.clone()) != s.b {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("idempotence")))
+    }
+    if fibrine.text.Fugue.merge(ab.clone(), s.a.clone()) != fibrine.text.Fugue.merge(s.a.clone(), ba.clone()) {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<FugueState, FugueAct> for FugueModel {
+    fn init(_m: Self, mut out: Vec<FugueState>) {
+        out.push(FugueState {
+            a: fibrine.text.Fugue.new(),
+            b: fibrine.text.Fugue.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: FugueState, mut out: Vec<FugueAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(FugueAct.InsertA { node: node })
+            out.push(FugueAct.InsertB { node: node })
+            out.push(FugueAct.DeleteA { node: node })
+            out.push(FugueAct.DeleteB { node: node })
+        }
+        out.push(FugueAct.MergeAB)
+        out.push(FugueAct.MergeBA)
+    }
+    fn step(_m: Self, s: FugueState, a: FugueAct) -> Option<FugueState> { fugue_step(s, a) }
+    fn check(_m: Self, s: FugueState, mut broken: Vec<verify.FailureId>) { fugue_check(s, mut broken) }
+}

@@ -85,20 +85,21 @@ Merge and local operations both maintain the shape. This is what makes convergen
 
 ### 2.3 fibrine.text
 
-A character node is `RgaChar { id: OpId, origin: Option<OpId>, ch: u32, deleted: bool }`.
-The canonical order of a node set is:
+Two sequence CRDTs share the same character-node intuition and a canonical order that depends on
+the node set alone:
 
-1. fold nodes by id (a tombstone wins);
-2. sort by id ascending;
-3. place each node right after its origin, skipping siblings with a greater id.
+- **`Rga`** — node `{ id, origin, ch, deleted }`. Canonical order: fold by id, sort by id
+  ascending, place each node right after its origin, skipping siblings with a greater id.
+- **`Fugue`** — node `{ id, left, right, ch, deleted }`, maximal non-interleaving. Canonical
+  order: fold by id, derive the tree (known left origin → right child of it; no left origin but a
+  right origin → left child of it; neither → root), traverse left children, node, right children,
+  siblings by id descending. A block typed at a position is a chain of right children, so
+  concurrent blocks stay contiguous: the merged text is one block then the other, never their
+  characters interleaved.
 
-Because an origin's id is always smaller than the node's (Lamport `tick` precedes each insert),
-step 3 places the origin first, so the result depends on the node set and never on arrival order —
-which is exactly the commutativity the `TextModel` proof checks. Positions are stable: an insert
-never moves existing characters, and deletion is a tombstone on the node.
-
-The RGA interleaving trade-off is known and recorded in `ROADMAP.md` (W2 follow-up: Fugue-optimal
-ordering). The convergence proof covers the sequence as it is; the Fugue work is additive.
+Both are proven convergent (`fibrine.verify`: `RGA text sequence`, `Fugue text sequence`). Positions
+are stable: an insert never moves existing characters, and deletion is a tombstone on the node.
+RGA remains the simpler reference; `Fugue` is the default choice for editing.
 
 ### 2.4 fibrine.sync
 
@@ -133,6 +134,7 @@ restores the deleted ones; redo re-applies. Remote edits are untouched: undo is 
 | `PN-counter` | 2 replicas, bounded inc/dec | `Proof.Proved` |
 | `LWW-map` | 2 keys, 2 times | `Proof.Proved` |
 | `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
+| `Fugue text` | 4 nodes (root, right child, left child, anchored child), deletes, merges | `Proof.Proved` |
 
 Run them: `blood test fibrine.verify`. A regression in any merge law fails with the shortest
 witness (`addA 0/0, addA 1/0, removeA 0`, …).
@@ -140,7 +142,6 @@ witness (`addA 0/0, addA 1/0, removeA 0`, …).
 ## 4. Non-goals (current cut)
 
 - No garbage collection or compaction of tombstones (the op-log fits in memory).
-- No RGA-to-Fugue ordering yet (tracked in ROADMAP W2).
 - No Peritext rich-text marks yet (tracked in ROADMAP W3).
 - No network transport in this layer: `fibrine.sync` produces messages; a transport (`std.sys.Net`,
   `std.sim.SimNet` chaos) is the consumer.
