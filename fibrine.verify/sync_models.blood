@@ -1,0 +1,193 @@
+/// fibrine.verify — linearizability model for the `fibrine.sync` op-log protocol.
+///
+/// The shared object is an append-only op-log whose state is the set of operations it holds,
+/// encoded as a `u64` bitmask over a four-operation universe. A call is a completed append of an
+/// operation id, the absorb of a sync message, or a `sync_round` with a peer's set; every call
+/// answers with the set the log holds after it. The sequential model is pure set union, so a
+/// concurrent execution of the protocol linearizes iff each observed answer equals the union of
+/// the calls ordered before it.
+namespace fibrine.verify
+
+/// The operation universe: four operations, two for each of two agents, contiguous by agent.
+pub const SYNC_OP_COUNT: u8 = 4u8
+
+/// The bit representing operation `id` (0-based, below `SYNC_OP_COUNT`).
+pub fn sync_bit(id: u8) -> u64 {
+    1u64 << id.to_u64()
+}
+
+/// One protocol call with the set it answered.
+@derive(Copy, Eq, Hash, Show)
+pub enum LogOp {
+    Append { id: u8 }
+    Absorb { ops: u64, ret: u64 }
+    SyncRound { peer: u64, ret: u64 }
+}
+
+/// The sequential specification of the op-log: a set of operations, grown by union.
+@derive(Copy, Eq, Hash, Show)
+pub struct LogModel {}
+
+impl verify.Named<LogOp> for LogModel {
+    fn action_name(_m: Self, a: LogOp) -> str {
+        match a {
+            LogOp.Append { id } => "append ${id}",
+            LogOp.Absorb { ops, ret } => "absorb ${ops} -> ${ret}",
+            LogOp.SyncRound { peer, ret } => "sync_round ${peer} -> ${ret}",
+        }
+    }
+}
+
+impl verify.Model<u64, LogOp> for LogModel {
+    fn init(_m: Self, mut out: Vec<u64>) {
+        out.push(0u64)
+    }
+
+    fn actions(_m: Self, s: u64, mut out: Vec<LogOp>) {
+        for id: u8 in 0..SYNC_OP_COUNT {
+            out.push(LogOp.Append { id: id })
+        }
+        for ops: u64 in 0..16u64 {
+            out.push(LogOp.Absorb { ops: ops, ret: s | ops })
+        }
+        for peer: u64 in 0..16u64 {
+            out.push(LogOp.SyncRound { peer: peer, ret: s | peer })
+        }
+    }
+
+    fn step(_m: Self, s: u64, a: LogOp) -> Option<u64> {
+        match a {
+            LogOp.Append { id } => {
+                if id >= SYNC_OP_COUNT { return Option.None }
+                let ns: u64 = s | sync_bit(id)
+                Option.Some { value: ns }
+            },
+            LogOp.Absorb { ops, ret } => {
+                let ns: u64 = s | (ops & 15u64)
+                if ret == ns { Option.Some { value: ns } } else { Option<u64>.None }
+            },
+            LogOp.SyncRound { peer, ret } => {
+                let ns: u64 = s | (peer & 15u64)
+                if ret == ns { Option.Some { value: ns } } else { Option<u64>.None }
+            },
+        }
+    }
+}
+
+/// The real `OpRecord` for operation bit `id` (`0..4`): agent 1 owns bits 0 and 1, agent 2 owns
+/// bits 2 and 3, with contiguous sequence numbers 1 and 2 per agent.
+pub fn sync_op_record(id: u8) -> fibrine.sync.OpRecord {
+    let agent: u32 = if id < 2u8 { 1u32 } else { 2u32 }
+    let seq: u64 = if id % 2u8 == 0u8 { 1u64 } else { 2u64 }
+    let time: u64 = seq
+    fibrine.sync.OpRecord {
+        id: fibrine.core.OpId.new(agent, time, seq),
+        payload: std.bytes.of_str("op-${agent}-${seq}"),
+    }
+}
+
+/// Bit index of a real `OpId` in the four-operation universe.
+priv fn bit_of_id(id: fibrine.core.OpId) -> u64 {
+    if id.agent == 1u32 { id.seq - 1u64 } else { 2u64 + id.seq - 1u64 }
+}
+
+/// The set of operations held by a log.
+pub fn mask_of_log(log: fibrine.sync.OpLog) -> u64 {
+    let mask: u64 = 0u64
+    for r in log.ops {
+        mask = mask | sync_bit(bit_of_id(r.id).to_u8())
+    }
+    mask
+}
+
+/// The set of operations carried by a list of records.
+pub fn mask_of_records(records: Vec<fibrine.sync.OpRecord>) -> u64 {
+    let mask: u64 = 0u64
+    for r in records {
+        mask = mask | sync_bit(bit_of_id(r.id).to_u8())
+    }
+    mask
+}
+
+/// A completed history of real `fibrine.sync` calls over three client replicas: two concurrent
+/// appends, a sync round, an absorb of the message that round enables, two concurrent appends
+/// after the round, a second sync round and an idempotent absorb on the third replica.
+pub fn protocol_history() -> Vec<verify.Call<LogOp>> {
+    let calls: Vec<verify.Call<LogOp>> = []
+
+    let a: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let b: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let c: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+
+    let o0: fibrine.sync.OpRecord = sync_op_record(0u8)
+    fibrine.sync.OpLog.append(mut a, o0.id, o0.payload.clone())
+    calls.push(verify.Call.completed<LogOp>(0u16, 0u64, 10u64, 0u64, LogOp.Append { id: 0u8 }))
+
+    let o2: fibrine.sync.OpRecord = sync_op_record(2u8)
+    fibrine.sync.OpLog.append(mut b, o2.id, o2.payload.clone())
+    let b_before: u64 = mask_of_log(b)
+    calls.push(verify.Call.completed<LogOp>(1u16, 2u64, 12u64, 0u64, LogOp.Append { id: 2u8 }))
+
+    let _round1: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+    let both1: u64 = mask_of_log(a)
+    calls.push(verify.Call.completed<LogOp>(0u16, 20u64, 30u64, 0u64, LogOp.SyncRound { peer: b_before, ret: both1 }))
+
+    let msg1: fibrine.sync.SyncMessage = fibrine.sync.pull(a, fibrine.sync.MerkleIndex.from_log(c))
+    let sent1: u64 = mask_of_records(msg1.ops)
+    fibrine.sync.absorb(mut c, msg1)
+    calls.push(verify.Call.completed<LogOp>(2u16, 31u64, 41u64, 0u64, LogOp.Absorb { ops: sent1, ret: mask_of_log(c) }))
+
+    let o3: fibrine.sync.OpRecord = sync_op_record(3u8)
+    fibrine.sync.OpLog.append(mut a, o3.id, o3.payload.clone())
+    calls.push(verify.Call.completed<LogOp>(0u16, 45u64, 55u64, 0u64, LogOp.Append { id: 3u8 }))
+
+    let o1: fibrine.sync.OpRecord = sync_op_record(1u8)
+    fibrine.sync.OpLog.append(mut b, o1.id, o1.payload.clone())
+    let b_mid: u64 = mask_of_log(b)
+    calls.push(verify.Call.completed<LogOp>(1u16, 46u64, 56u64, 0u64, LogOp.Append { id: 1u8 }))
+
+    let _round2: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+    let both2: u64 = mask_of_log(a)
+    calls.push(verify.Call.completed<LogOp>(1u16, 60u64, 70u64, 0u64, LogOp.SyncRound { peer: b_mid, ret: both2 }))
+
+    let msg2: fibrine.sync.SyncMessage = fibrine.sync.pull(a, fibrine.sync.MerkleIndex.from_log(c))
+    let sent2: u64 = mask_of_records(msg2.ops)
+    fibrine.sync.absorb(mut c, msg2)
+    calls.push(verify.Call.completed<LogOp>(2u16, 71u64, 81u64, 0u64, LogOp.Absorb { ops: sent2, ret: mask_of_log(c) }))
+
+    calls
+}
+
+/// A history where the same message is absorbed twice and both peers re-sync from an identical
+/// state: every call answers with the single operation the log already holds.
+pub fn idempotent_history() -> Vec<verify.Call<LogOp>> {
+    let calls: Vec<verify.Call<LogOp>> = []
+    let a: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let b: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+
+    let o0: fibrine.sync.OpRecord = sync_op_record(0u8)
+    fibrine.sync.OpLog.append(mut a, o0.id, o0.payload.clone())
+    let one: u64 = mask_of_log(a)
+    calls.push(verify.Call.completed<LogOp>(0u16, 0u64, 5u64, 0u64, LogOp.Append { id: 0u8 }))
+
+    let _r0: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+    calls.push(verify.Call.completed<LogOp>(0u16, 6u64, 10u64, 0u64, LogOp.SyncRound { peer: 0u64, ret: mask_of_log(a) }))
+
+    let msg: fibrine.sync.SyncMessage = fibrine.sync.pull(a, fibrine.sync.MerkleIndex.from_log(b))
+    let sent: u64 = mask_of_records(msg.ops)
+    fibrine.sync.absorb(mut b, msg)
+    calls.push(verify.Call.completed<LogOp>(1u16, 11u64, 15u64, 0u64, LogOp.Absorb { ops: sent, ret: mask_of_log(b) }))
+
+    fibrine.sync.absorb(mut b, msg)
+    calls.push(verify.Call.completed<LogOp>(1u16, 16u64, 20u64, 0u64, LogOp.Absorb { ops: sent, ret: mask_of_log(b) }))
+
+    let _r1: Vec<u64> = fibrine.sync.sync_round(mut b, mut a)
+    calls.push(verify.Call.completed<LogOp>(1u16, 21u64, 25u64, 0u64, LogOp.SyncRound { peer: one, ret: mask_of_log(b) }))
+
+    let msg2: fibrine.sync.SyncMessage = fibrine.sync.pull(a, fibrine.sync.MerkleIndex.from_log(b))
+    let sent2: u64 = mask_of_records(msg2.ops)
+    fibrine.sync.absorb(mut b, msg2)
+    calls.push(verify.Call.completed<LogOp>(2u16, 26u64, 30u64, 0u64, LogOp.Absorb { ops: sent2, ret: mask_of_log(b) }))
+
+    calls
+}

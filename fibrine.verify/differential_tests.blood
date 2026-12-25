@@ -1,0 +1,423 @@
+/// fibrine.verify — differential verification of the fast canonical implementations against naive
+/// reference oracles:
+///   * `fibrine.store.encode_log` / `decode_log` versus a cell-by-cell encoder and decoder;
+///   * `fibrine.sync.missing_ops` (Merkle range reconciliation) versus `OpLog.since` over the
+///     remote state vector;
+///   * `fibrine.text.Rga.merge` (canonical rebuild) versus sequential integration in id order.
+namespace fibrine.verify
+
+// ---------------------------------------------------------------------------------------------
+// Shared raw operation type
+// ---------------------------------------------------------------------------------------------
+
+/// One operation as drawn from the tape before it is canonicalised into an `OpLog`.
+@derive(Eq, Show)
+priv struct RawOp {
+    priv agent: u32,
+    priv time: u64,
+    priv seq: u64,
+    priv payload: Vec<u8>,
+}
+
+priv fn raw(agent: u32, time: u64, seq: u64, payload: str) -> RawOp {
+    RawOp { agent: agent, time: time, seq: seq, payload: std.bytes.of_str(payload) }
+}
+
+/// Build the canonical `OpLog` through the library's own `append` (sort + dedup by `OpId`).
+priv fn raw_to_log(ops: Vec<RawOp>) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    for o in ops {
+        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(o.agent, o.time, o.seq), o.payload.clone())
+    }
+    log
+}
+
+/// Deduplicate by id (first occurrence wins, matching `OpLog.append`) and sort by `OpId` order.
+priv fn naive_canonical(ops: Vec<RawOp>) -> Vec<RawOp> {
+    let out: Vec<RawOp> = []
+    for o in ops {
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(o.agent, o.time, o.seq)
+        let seen: bool = false
+        for i in 0..out.len() {
+            let e = out[i]
+            if fibrine.core.OpId.new(e.agent, e.time, e.seq) == id { seen = true }
+        }
+        if !seen {
+            out.push(RawOp { agent: o.agent, time: o.time, seq: o.seq, payload: o.payload.clone() })
+        }
+    }
+    out.sort_by { a, b =>
+        let ia: fibrine.core.OpId = fibrine.core.OpId.new(a.agent, a.time, a.seq)
+        let ib: fibrine.core.OpId = fibrine.core.OpId.new(b.agent, b.time, b.seq)
+        ia.cmp(ib)
+    }
+    out
+}
+
+/// Draw up to seven raw operations with arbitrary (possibly duplicate or out-of-order) ids.
+priv fn gen_raw_ops(mut t: std.Tape) -> Vec<RawOp> {
+    let n: u64 = t.pick(8u64)
+    let out: Vec<RawOp> = []
+    for _i: u64 in 0..n {
+        let agent: u32 = t.pick(4u64).to_u32()
+        let time: u64 = t.uint_span(0u64, 6u64)
+        let seq: u64 = t.uint_span(1u64, 4u64)
+        let len: u64 = t.pick(6u64)
+        let payload: Vec<u8> = []
+        for _j: u64 in 0..len {
+            payload.push(t.pick(256u64).to_u8())
+        }
+        out.push(RawOp { agent: agent, time: time, seq: seq, payload: payload })
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// (a) fibrine.store.encode_log / decode_log versus a naive cell-by-cell reference
+// ---------------------------------------------------------------------------------------------
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 0xffu32).to_u8())
+    out.push(((v >> 8u32) & 0xffu32).to_u8())
+    out.push(((v >> 16u32) & 0xffu32).to_u8())
+    out.push(((v >> 24u32) & 0xffu32).to_u8())
+}
+
+priv fn push_u64_le(mut out: Vec<u8>, v: u64) {
+    push_u32_le(mut out, (v & 0xffff_ffffu64).to_u32())
+    push_u32_le(mut out, (v >> 32u64).to_u32())
+}
+
+/// Naive encoder: canonicalise by hand, then append every column cell by cell.
+priv fn naive_encode_log(ops: Vec<RawOp>) -> Vec<u8> {
+    let canon: Vec<RawOp> = naive_canonical(ops)
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x52u8)
+    out.push(1u8)
+    push_u32_le(mut out, canon.len().to_u32())
+    for o in canon { push_u32_le(mut out, o.agent) }
+    for o in canon { push_u64_le(mut out, o.time) }
+    for o in canon { push_u64_le(mut out, o.seq) }
+    for o in canon { push_u32_le(mut out, o.payload.len().to_u32()) }
+    for o in canon {
+        for b in o.payload { out.push(b) }
+    }
+    out
+}
+
+priv fn naive_rd_u32(b: Vec<u8>, at: u64) -> u32 {
+    b[at].to_u32()
+        | (b[at + 1u64].to_u32() << 8u32)
+        | (b[at + 2u64].to_u32() << 16u32)
+        | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn naive_rd_u64(b: Vec<u8>, at: u64) -> u64 {
+    let lo: u64 = naive_rd_u32(b, at).to_u64()
+    let hi: u64 = naive_rd_u32(b, at + 4u64).to_u64()
+    lo | (hi << 32u64)
+}
+
+/// Naive decoder: read the four columns cell by cell and append the operations to a log.
+priv fn naive_decode_log(bytes: Vec<u8>) -> fibrine.sync.OpLog {
+    let count: u64 = naive_rd_u32(bytes, 5u64).to_u64()
+    let agents_at: u64 = 9u64
+    let times_at: u64 = agents_at + count * 4u64
+    let seqs_at: u64 = times_at + count * 8u64
+    let lens_at: u64 = seqs_at + count * 8u64
+    let payload_at: u64 = lens_at + count * 4u64
+    let at: Vec<u64> = [payload_at]
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    for i in 0..count {
+        let agent: u32 = naive_rd_u32(bytes, agents_at + i * 4u64)
+        let time: u64 = naive_rd_u64(bytes, times_at + i * 8u64)
+        let seq: u64 = naive_rd_u64(bytes, seqs_at + i * 8u64)
+        let len: u64 = naive_rd_u32(bytes, lens_at + i * 4u64).to_u64()
+        let start: u64 = at[0]
+        let payload: Vec<u8> = []
+        for j in 0..len { payload.push(bytes[start + j]) }
+        at[0] = start + len
+        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(agent, time, seq), payload)
+    }
+    log
+}
+
+priv fn store_roundtrip(ops: Vec<RawOp>) -> fibrine.sync.OpLog {
+    let bytes: Vec<u8> = fibrine.store.encode_log(raw_to_log(ops))
+    let back: fibrine.sync.OpLog = try {
+        let decoded: fibrine.sync.OpLog = fibrine.store.decode_log(bytes)?
+        decoded
+    } catch {
+        fibrine.store.StoreError.Truncated => fibrine.sync.OpLog.new(),
+        fibrine.store.StoreError.BadMagic => fibrine.sync.OpLog.new(),
+        fibrine.store.StoreError.BadVersion(_) => fibrine.sync.OpLog.new(),
+        fibrine.store.StoreError.TrailingBytes => fibrine.sync.OpLog.new(),
+    }
+    back
+}
+
+test "differential: encode_log matches a naive cell-by-cell encoder" (seed: u64) {
+    verify.compare<Vec<RawOp>, Vec<u8>>(
+        .{ name: "store_encode", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> Vec<RawOp> { gen_raw_ops(mut t) },
+        |ops: Vec<RawOp>| -> Vec<u8> { fibrine.store.encode_log(raw_to_log(ops)) },
+        |ops: Vec<RawOp>| -> Vec<u8> { naive_encode_log(ops) },
+    )
+}
+
+test "differential: decode_log(encode_log(log)) matches the naive cell-by-cell round-trip" (seed: u64) {
+    verify.compare<Vec<RawOp>, fibrine.sync.OpLog>(
+        .{ name: "store_decode", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> Vec<RawOp> { gen_raw_ops(mut t) },
+        |ops: Vec<RawOp>| -> fibrine.sync.OpLog { store_roundtrip(ops) },
+        |ops: Vec<RawOp>| -> fibrine.sync.OpLog { naive_decode_log(naive_encode_log(ops)) },
+    )
+}
+
+test "differential: store encoding on deterministic small logs" {
+    let empty: Vec<RawOp> = []
+    let one: Vec<RawOp> = [raw(1u32, 1u64, 1u64, "x")]
+    let multi: Vec<RawOp> = [
+        raw(2u32, 5u64, 2u64, "hello"),
+        raw(1u32, 1u64, 1u64, ""),
+        raw(1u32, 2u64, 2u64, "ab"),
+    ]
+    let dup: Vec<RawOp> = [
+        raw(1u32, 1u64, 1u64, "first"),
+        raw(1u32, 1u64, 1u64, "second"),
+        raw(3u32, 0u64, 9u64, "z"),
+    ]
+    let cases: Vec<Vec<RawOp>> = [empty, one, multi, dup]
+    for ops in cases {
+        let fast: Vec<u8> = fibrine.store.encode_log(raw_to_log(ops))
+        let oracle: Vec<u8> = naive_encode_log(ops)
+        assert fast == oracle
+        let back: fibrine.sync.OpLog = try {
+            let decoded: fibrine.sync.OpLog = fibrine.store.decode_log(fast)?
+            decoded
+        } catch {
+            fibrine.store.StoreError.Truncated => fibrine.sync.OpLog.new(),
+            fibrine.store.StoreError.BadMagic => fibrine.sync.OpLog.new(),
+            fibrine.store.StoreError.BadVersion(_) => fibrine.sync.OpLog.new(),
+            fibrine.store.StoreError.TrailingBytes => fibrine.sync.OpLog.new(),
+        }
+        assert back == naive_decode_log(oracle)
+        assert fibrine.store.encode_log(back) == fast
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// (b) fibrine.sync.missing_ops versus the naive state-vector scan OpLog.since
+// ---------------------------------------------------------------------------------------------
+
+/// A pair of logs: `local` may hold operations `remote` lacks.
+@derive(Show)
+priv struct LogPair {
+    priv local: Vec<RawOp>,
+    priv remote: Vec<RawOp>,
+}
+
+/// Draw a log whose per-agent sequences are contiguous from 1 and whose times track the sequence.
+priv fn gen_sync_log(mut t: std.Tape) -> Vec<RawOp> {
+    let out: Vec<RawOp> = []
+    for agent: u32 in 1..3u32 {
+        let n: u64 = t.pick(5u64)
+        for seq: u64 in 1..=n {
+            let payload: Vec<u8> = std.bytes.of_str("p-${agent}-${seq}")
+            out.push(RawOp { agent: agent, time: seq, seq: seq, payload: payload })
+        }
+    }
+    out
+}
+
+priv fn gen_log_pair(mut t: std.Tape) -> LogPair {
+    let local: Vec<RawOp> = gen_sync_log(mut t)
+    let remote: Vec<RawOp> = gen_sync_log(mut t)
+    LogPair { local: local, remote: remote }
+}
+
+priv fn fast_missing(pair: LogPair) -> Vec<fibrine.sync.OpRecord> {
+    fibrine.sync.missing_ops(raw_to_log(pair.local), raw_to_log(pair.remote))
+}
+
+priv fn naive_missing(pair: LogPair) -> Vec<fibrine.sync.OpRecord> {
+    let local: fibrine.sync.OpLog = raw_to_log(pair.local)
+    let remote: fibrine.sync.OpLog = raw_to_log(pair.remote)
+    fibrine.sync.OpLog.since(local, fibrine.sync.OpLog.state_vector(remote))
+}
+
+test "differential: missing_ops matches the naive state-vector scan" (seed: u64) {
+    verify.compare<LogPair, Vec<fibrine.sync.OpRecord>>(
+        .{ name: "sync_missing_ops", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> LogPair { gen_log_pair(mut t) },
+        |p: LogPair| -> Vec<fibrine.sync.OpRecord> { fast_missing(p) },
+        |p: LogPair| -> Vec<fibrine.sync.OpRecord> { naive_missing(p) },
+    )
+}
+
+test "differential: missing_ops on deterministic small log pairs" {
+    let empty: LogPair = LogPair { local: [], remote: [] }
+    let disjoint: LogPair = LogPair {
+        local: [raw(1u32, 1u64, 1u64, "a"), raw(1u32, 2u64, 2u64, "b")],
+        remote: [raw(2u32, 1u64, 1u64, "c")],
+    }
+    let ahead: LogPair = LogPair {
+        local: [raw(1u32, 1u64, 1u64, "a"), raw(1u32, 2u64, 2u64, "b"), raw(1u32, 3u64, 3u64, "c")],
+        remote: [raw(1u32, 1u64, 1u64, "a")],
+    }
+    let same: LogPair = LogPair {
+        local: [raw(1u32, 1u64, 1u64, "a")],
+        remote: [raw(1u32, 1u64, 1u64, "a")],
+    }
+    let local_superset: LogPair = LogPair {
+        local: [raw(1u32, 1u64, 1u64, "p-1-1"), raw(1u32, 2u64, 2u64, "p-1-2"), raw(2u32, 1u64, 1u64, "p-2-1")],
+        remote: [raw(1u32, 1u64, 1u64, "p-1-1"), raw(2u32, 1u64, 1u64, "p-2-1")],
+    }
+    let cases: Vec<LogPair> = [empty, disjoint, ahead, same, local_superset]
+    for p in cases {
+        assert fast_missing(p) == naive_missing(p)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// (c) fibrine.text.Rga.merge versus naive sequential integration in id order
+// ---------------------------------------------------------------------------------------------
+
+@derive(Show)
+priv struct RgaPair {
+    priv a: fibrine.text.Rga,
+    priv b: fibrine.text.Rga,
+}
+
+priv fn rga_node_id(i: u64) -> fibrine.core.OpId {
+    fibrine.core.OpId.new(1u32, i + 1u64, i + 1u64)
+}
+
+/// Draw a replica from an eight-node universe: each node is present independently, with an
+/// earlier node (or nothing) as origin and an independent tombstone flag.
+priv fn gen_rga(mut t: std.Tape) -> fibrine.text.Rga {
+    let chars: Vec<fibrine.text.RgaChar> = []
+    for i: u64 in 0..8u64 {
+        if t.pick(2u64) == 0u64 {
+            let o: u64 = if i == 0u64 { 0u64 } else { t.uint_span(0u64, i) }
+            let origin: Option<fibrine.core.OpId> = if o == 0u64 {
+                Option.None
+            } else {
+                Option.Some { value: rga_node_id(o - 1u64) }
+            }
+            let deleted: bool = t.pick(3u64) == 0u64
+            chars.push(fibrine.text.RgaChar {
+                id: rga_node_id(i),
+                origin: origin,
+                ch: 97u32 + i.to_u32(),
+                deleted: deleted,
+            })
+        }
+    }
+    fibrine.text.Rga { chars: chars }
+}
+
+priv fn gen_rga_pair(mut t: std.Tape) -> RgaPair {
+    let a: fibrine.text.Rga = gen_rga(mut t)
+    let b: fibrine.text.Rga = gen_rga(mut t)
+    RgaPair { a: a, b: b }
+}
+
+priv fn naive_index_of(chars: Vec<fibrine.text.RgaChar>, id: fibrine.core.OpId) -> Option<u64> {
+    for i in 0..chars.len() {
+        if chars[i].id == id { return Option.Some { value: i } }
+    }
+    Option.None
+}
+
+/// Oracle: collect every node, dedup with tombstone-wins, sort by id, then integrate one node at
+/// a time into a growing sequence with the plain right-after-origin / skip-greater-sibling rule.
+priv fn naive_rga_merge(a: fibrine.text.Rga, b: fibrine.text.Rga) -> fibrine.text.Rga {
+    let all: Vec<fibrine.text.RgaChar> = []
+    for c in a.chars { all.push(c) }
+    for c in b.chars { all.push(c) }
+    let unique: Vec<fibrine.text.RgaChar> = []
+    for c in all {
+        let seen: bool = false
+        for i in 0..unique.len() {
+            if unique[i].id == c.id {
+                if c.deleted { unique[i].deleted = true }
+                seen = true
+            }
+        }
+        if !seen { unique.push(c) }
+    }
+    unique.sort_by { x, y => x.id.cmp(y.id) }
+    let out: Vec<fibrine.text.RgaChar> = []
+    for c in unique {
+        let start: u64 = match c.origin {
+            Option.Some { value: o } => match naive_index_of(out, o) {
+                Option.Some { value: i } => i + 1u64,
+                Option.None => 0u64,
+            },
+            Option.None => 0u64,
+        }
+        let at: u64 = start
+        while at < out.len() && out[at].id > c.id { at += 1u64 }
+        out.push(c)
+        let k: u64 = out.len() - 1u64
+        while k > at {
+            out.swap(k, k - 1u64)
+            k -= 1u64
+        }
+    }
+    fibrine.text.Rga { chars: out }
+}
+
+priv fn fast_rga_merge(pair: RgaPair) -> fibrine.text.Rga {
+    fibrine.text.Rga.merge(pair.a, pair.b)
+}
+
+priv fn naive_rga_merge_pair(pair: RgaPair) -> fibrine.text.Rga {
+    naive_rga_merge(pair.a, pair.b)
+}
+
+test "differential: Rga.merge matches naive sequential integration in id order" (seed: u64) {
+    verify.compare<RgaPair, fibrine.text.Rga>(
+        .{ name: "rga_merge", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> RgaPair { gen_rga_pair(mut t) },
+        |p: RgaPair| -> fibrine.text.Rga { fast_rga_merge(p) },
+        |p: RgaPair| -> fibrine.text.Rga { naive_rga_merge_pair(p) },
+    )
+}
+
+test "differential: Rga.merge on deterministic small cases" {
+    let n0: fibrine.text.RgaChar = fibrine.text.RgaChar {
+        id: rga_node_id(0u64), origin: Option.None, ch: 97u32, deleted: false,
+    }
+    let n1: fibrine.text.RgaChar = fibrine.text.RgaChar {
+        id: rga_node_id(1u64), origin: Option.Some { value: rga_node_id(0u64) }, ch: 98u32, deleted: false,
+    }
+    let n2: fibrine.text.RgaChar = fibrine.text.RgaChar {
+        id: rga_node_id(2u64), origin: Option.Some { value: rga_node_id(0u64) }, ch: 99u32, deleted: false,
+    }
+    let n1_dead: fibrine.text.RgaChar = fibrine.text.RgaChar {
+        id: rga_node_id(1u64), origin: Option.Some { value: rga_node_id(0u64) }, ch: 98u32, deleted: true,
+    }
+    let empty: fibrine.text.Rga = fibrine.text.Rga.new()
+    let one: fibrine.text.Rga = fibrine.text.Rga { chars: [n0] }
+    let left: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n1] }
+    let right: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n2] }
+    let dead: fibrine.text.Rga = fibrine.text.Rga { chars: [n1_dead] }
+    let pairs: Vec<(fibrine.text.Rga, fibrine.text.Rga)> = [
+        (empty.clone(), empty.clone()),
+        (one.clone(), empty.clone()),
+        (left.clone(), right.clone()),
+        (right.clone(), left.clone()),
+        (left.clone(), left.clone()),
+        (dead.clone(), left.clone()),
+        (left.clone(), dead.clone()),
+    ]
+    for pair in pairs {
+        let (a, b) = pair
+        assert fibrine.text.Rga.merge(a, b) == naive_rga_merge(a, b)
+    }
+}
