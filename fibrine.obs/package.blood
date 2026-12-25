@@ -1,0 +1,13 @@
+/// fibrine.obs — observation: a deterministic merge workload whose checksum is the same on every
+/// engine, and a bench entry that reports operations per second.
+Package {
+    name: "fibrine.obs"
+    version: "0.1.0"
+    entry: "fibrine.obs.main"
+    caps: [.Stdio, .Clock]
+    test_caps: [.Stdio, .Clock]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+    ]
+}

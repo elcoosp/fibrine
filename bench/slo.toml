@@ -1,0 +1,16 @@
+# fibrine SLO gates — the floor a regression may not cross.
+[merge]
+metric = "orset.merge ops/s (release)"
+floor = 1000
+target = 30000
+measured = 31823
+
+[merge_debug]
+metric = "orset.merge ops/s (debug-vm)"
+floor = 100
+measured = 1915
+
+[proofs]
+metric = "six convergence models, wall seconds"
+ceiling = 60
+measured = 24

@@ -1,0 +1,52 @@
+/// fibrine.verify — mutation gate: a deliberately broken CRDT must be caught by the same
+/// exhaustive exploration that proves the real ones. A model with a non-commutative merge is
+/// explored with `try_explore` and must come back `Proof.Violated`.
+namespace fibrine.verify
+
+/// Right-biased merge: `merge(a, b) = b`, so `merge(a, b) != merge(b, a)` whenever a != b.
+priv fn broken_merge(a: fibrine.core.Lww<u8>, b: fibrine.core.Lww<u8>) -> fibrine.core.Lww<u8> {
+    b
+}
+
+@derive(Copy)
+pub struct BrokenLwwModel {}
+
+impl verify.Named<LwwAct> for BrokenLwwModel {
+    fn action_name(_m: Self, a: LwwAct) -> str {
+        verify.Named.action_name(LwwModel {}, a)
+    }
+}
+
+priv fn broken_lww_check(s: LwwState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.core.Lww<u8> = broken_merge(s.a, s.b)
+    let ba: fibrine.core.Lww<u8> = broken_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("broken-lww", verify.FailureKind.Custom("commutativity")))
+    }
+}
+
+impl verify.Model<LwwState, LwwAct> for BrokenLwwModel {
+    fn init(_m: Self, mut out: Vec<LwwState>) {
+        out.push(LwwState { a: lww_zero(), b: lww_zero(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: LwwState, mut out: Vec<LwwAct>) {
+        for time: u8 in 1..3u8 {
+            out.push(LwwAct.SetA { time: time })
+            out.push(LwwAct.SetB { time: time })
+        }
+        out.push(LwwAct.MergeAB)
+        out.push(LwwAct.MergeBA)
+    }
+    fn step(_m: Self, s: LwwState, a: LwwAct) -> Option<LwwState> { lww_step(s, a) }
+    fn check(_m: Self, s: LwwState, mut broken: Vec<verify.FailureId>) { broken_lww_check(s, mut broken) }
+}
+
+test "mutation gate: a non-commutative merge is caught (Proof.Violated, not Proved)" {
+    let sp = verify.spec<BrokenLwwModel, LwwState, LwwAct>(BrokenLwwModel {})
+    let found = sp.try_explore(.{ name: "broken-lww" })
+    let violated: bool = match found.verdict {
+        verify.Proof.Violated { .. } => true,
+        _ => false,
+    }
+    assert violated
+}

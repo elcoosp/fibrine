@@ -1,0 +1,32 @@
+/// fibrine.obs — merge throughput workload.
+namespace fibrine.obs
+
+/// Run `n` OR-Set merges over a growing state and return a checksum (deterministic across
+/// engines: same input → same number).
+pub fn merge_workload(n: u64) -> u64 {
+    let a: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new()
+    let b: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new()
+    for i in 0..n {
+        fibrine.core.OrSet.add(mut a, i % 16u64, fibrine.core.Dot.new(1u32, i))
+        fibrine.core.OrSet.add(mut b, (i + 1u64) % 16u64, fibrine.core.Dot.new(2u32, i))
+    }
+    let acc: u64 = 0u64
+    for _i in 0..n {
+        let m: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a.clone(), b.clone())
+        acc += fibrine.core.OrSet.len(m)
+    }
+    acc
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock } {
+    let n: u64 = 200u64
+    let timer: std.time.Timer = std.time.Timer.start()
+    let checksum: u64 = merge_workload(n)
+    let elapsed_ns: u64 = std.time.Timer.elapsed_ns(timer)
+    let elapsed_ns: u64 = if elapsed_ns > 0u64 { elapsed_ns } else { 1u64 }
+    let ops_per_s: u64 = (n * 1000000000u64) / elapsed_ns
+    try {
+        std.sys.Stdio.write_out("fibrine.obs merge workload: n=${n} checksum=${checksum} ns=${elapsed_ns} ops/s=${ops_per_s}\n")?
+    } catch { std.sys.IoError { .. } => return 1u8 }
+    0u8
+}

@@ -1,0 +1,3 @@
+{"date":"2026-12-25","machine":"mac-mini-2 macOS arm64","toolchain":"blood 0.0.23","workload":"orset.merge","n":200,"mode":"debug-vm","ops_per_s":1915,"checksum":3200}
+{"date":"2026-12-25","machine":"mac-mini-2 macOS arm64","toolchain":"blood 0.0.23","workload":"orset.merge","n":200,"mode":"release","ops_per_s":31823,"checksum":3200}
+{"date":"2026-12-25","machine":"mac-mini-2 macOS arm64","toolchain":"blood 0.0.23","workload":"proofs.core","models":6,"verdict":"Proof.Proved","wall_seconds":24}

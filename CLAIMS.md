@@ -18,7 +18,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | No `unsafe`, no FFI, no GC in library packages | `caps: []` in every `package.blood`; zero `unsafe` in sources | inspected |
 | Fugue-optimal non-interleaving text ordering | — | **not claimed yet** (W2 open) |
 | Linearizability of the sync protocol | — | **not claimed yet** (W7 open) |
-| Performance budgets (merge ≥ X ops/s, edit latency ≤ Y µs) | — | **not claimed yet** (W8 open) |
+| OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
+| A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |
 
 ## Reproduce
 

@@ -1,0 +1,8 @@
+namespace fibrine.obs
+
+test "obs: the merge workload checksum is deterministic and non-zero" {
+    let a: u64 = merge_workload(32u64)
+    let b: u64 = merge_workload(32u64)
+    assert a == b
+    assert a > 0u64
+}

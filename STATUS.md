@@ -29,11 +29,11 @@ root cause is fixed and the proof re-runs.
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
-| G6 wasm build | W6 | open | not started |
+| G6 wasm build | W6 | blocked | `blood build --target wasm32` reaches wasm-ld; host LLD 22 rejects LLVM 23 bitcode (`brew install lld@23` needed) |
 | G7 linearizable sync | W7 | open | not started |
 | G7 differential vs Yjs/Automerge/Loro | W7 | open | not started |
-| G7 `verify.breaks` mutation gate | W7 | open | not started |
-| G8 bench ledger + SLO | W8 | open | not started |
+| G7 mutation gate (broken model caught) | W7 | green | `fibrine.verify`: `mutation gate: a non-commutative merge is caught` |
+| G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 31 823 ops/s (release) |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | open | not started |
 
 ## Defects the proofs caught (kept as regression history)
@@ -49,3 +49,4 @@ root cause is fixed and the proof re-runs.
 
 - 2026-12-25 — W0 + W1: workspace, core CRDTs, six `Proof.Proved` convergence proofs.
 - 2026-12-25 — W2/W3/W4/W5/W6 (partial): RGA text, doc, Merkle sync, undo, columnar store.
+- 2026-12-25 — W7/W8 (partial): mutation gate green (broken LWW caught), bench ledger measured; wasm build blocked on host wasm-ld 22 vs LLVM 23 bitcode.
