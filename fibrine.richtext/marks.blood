@@ -1,0 +1,376 @@
+/// fibrine.richtext — rich-text marks over an RGA sequence.
+///
+/// A mark is an op-like span anchored on the first and last character it covers (`start`, `end`
+/// as `OpId`s). Membership is decided by position in the canonical RGA order: any character whose
+/// node falls between the two anchors is covered, so a character inserted concurrently inside the
+/// span expands the mark. Marks live in a canonical set sorted by OpId; removal tombstones the
+/// mark id. `merge` unions the sequence and the mark set, so it is commutative, idempotent and
+/// associative.
+namespace fibrine.richtext
+
+/// A rich-text mark kind. Extensible: add a variant and a `mark_rank` arm.
+@derive(Eq, Hash, Show)
+pub enum Mark {
+    Bold
+    Italic
+    Link { href: str }
+    Comment { id: str }
+}
+
+/// One mark operation: a mark anchored on the `start`..`end` character nodes, written at `stamp`.
+@derive(Eq, Hash, Show)
+pub struct MarkOp {
+    pub id: fibrine.core.OpId
+    pub mark: Mark
+    pub start: fibrine.core.OpId
+    pub end: fibrine.core.OpId
+    pub stamp: fibrine.core.Stamp
+}
+
+/// A resolved mark span over visible indices: half-open `[start, end)`.
+@derive(Eq, Hash, Show)
+pub struct Span {
+    pub id: fibrine.core.OpId
+    pub mark: Mark
+    pub start: u64
+    pub end: u64
+}
+
+/// A rich-text replica: the RGA sequence, its live marks (sorted by id), its tombstoned mark ids
+/// (sorted), and the local bookkeeping used to mint new OpIds.
+@derive(Eq, Hash, Show)
+pub struct RichText {
+    pub agent: u32
+    pub clock: fibrine.core.Lamport
+    pub seq: u64
+    pub rga: fibrine.text.Rga
+    pub marks: Vec<MarkOp>
+    pub removed: Vec<fibrine.core.OpId>
+}
+
+/// An empty rich-text value for agent 0.
+pub fn RichText.new() -> RichText {
+    RichText.new_agent(0u32)
+}
+
+/// An empty rich-text value for `agent`.
+pub fn RichText.new_agent(agent: u32) -> RichText {
+    RichText {
+        agent: agent,
+        clock: fibrine.core.Lamport.new(),
+        seq: 0u64,
+        rga: fibrine.text.Rga.new(),
+        marks: Vec.new<MarkOp>(),
+        removed: Vec.new<fibrine.core.OpId>(),
+    }
+}
+
+/// Deterministic rank of a mark, used to break equal-stamp ties in LWW.
+priv fn mark_rank(m: Mark) -> str {
+    match m {
+        Mark.Bold => "0:bold",
+        Mark.Italic => "1:italic",
+        Mark.Link { href } => "2:link:${href}",
+        Mark.Comment { id } => "3:comment:${id}",
+    }
+}
+
+priv fn list_has(ids: [fibrine.core.OpId], id: fibrine.core.OpId) -> bool {
+    for x in ids {
+        if x == id { return true }
+    }
+    false
+}
+
+priv fn sorted_unique(mut ids: Vec<fibrine.core.OpId>) -> Vec<fibrine.core.OpId> {
+    ids.sort_by { a, b => a.cmp(b) }
+    let out: Vec<fibrine.core.OpId> = []
+    for id in ids {
+        if out.len() == 0u64 || out[out.len() - 1u64] != id {
+            out.push(id)
+        }
+    }
+    out
+}
+
+/// Pick the winner of two versions of the same mark id: greater stamp wins, then mark rank, then
+/// anchors. The order is total and symmetric, so merge stays commutative.
+priv fn pick_mark(a: MarkOp, b: MarkOp) -> MarkOp {
+    if b.stamp > a.stamp { return b.clone() }
+    if a.stamp > b.stamp { return a.clone() }
+    let ra: str = mark_rank(a.mark)
+    let rb: str = mark_rank(b.mark)
+    if rb > ra { return b.clone() }
+    if ra > rb { return a.clone() }
+    if b.start < a.start { return b.clone() }
+    if a.start < b.start { return a.clone() }
+    if b.end < a.end { return b.clone() }
+    a.clone()
+}
+
+/// Insert or LWW-update `m` into the mark list.
+priv fn put_mark(mut marks: Vec<MarkOp>, m: MarkOp) {
+    for i in 0..marks.len() {
+        if marks[i].id == m.id {
+            marks[i] = pick_mark(marks[i].clone(), m)
+            return
+        }
+    }
+    marks.push(m.clone())
+}
+
+/// Id of the visible character at `at`, if any.
+priv fn visible_id_at(r: fibrine.text.Rga, at: u64) -> Option<fibrine.core.OpId> {
+    let seen: u64 = 0u64
+    for c in r.chars {
+        if !c.deleted {
+            if seen == at { return Option.Some(c.id) }
+            seen += 1u64
+        }
+    }
+    Option.None
+}
+
+/// Id of the visible character just before `at`, i.e. the origin of an insert at `at`.
+priv fn id_before(r: fibrine.text.Rga, at: u64) -> Option<fibrine.core.OpId> {
+    let seen: u64 = 0u64
+    let last: Option<fibrine.core.OpId> = Option.None
+    for c in r.chars {
+        if !c.deleted {
+            if seen == at { break }
+            last = Option.Some(c.id)
+            seen += 1u64
+        }
+    }
+    last
+}
+
+/// Insert `text` at visible index `at`. Returns the operations to broadcast.
+pub fn RichText.insert(mut rt: RichText, at: u64, text: str) -> Vec<fibrine.text.TextOp> {
+    let ops: Vec<fibrine.text.TextOp> = []
+    let prev: Option<fibrine.core.OpId> = id_before(rt.rga, at)
+    for cp: u32 in text.chars() {
+        rt.clock = fibrine.core.Lamport.tick(mut rt.clock)
+        rt.seq += 1u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(rt.agent, rt.clock.time, rt.seq)
+        ops.push(fibrine.text.TextOp.Insert { id: id, origin: prev, ch: cp })
+        fibrine.text.Rga.integrate(mut rt.rga, fibrine.text.RgaChar { id: id, origin: prev, ch: cp, deleted: false })
+        prev = Option.Some(id)
+    }
+    ops
+}
+
+/// Delete `count` visible characters starting at visible index `at`. Returns the operations to
+/// broadcast.
+pub fn RichText.delete(mut rt: RichText, at: u64, count: u64) -> Vec<fibrine.text.TextOp> {
+    let ops: Vec<fibrine.text.TextOp> = []
+    let seen: u64 = 0u64
+    let idx: u64 = 0u64
+    while idx < rt.rga.chars.len() && ops.len() < count {
+        let c: fibrine.text.RgaChar = rt.rga.chars[idx]
+        if !c.deleted {
+            if seen >= at {
+                rt.rga.chars[idx].deleted = true
+                ops.push(fibrine.text.TextOp.Delete { target: c.id })
+            }
+            seen += 1u64
+        }
+        idx += 1u64
+    }
+    ops
+}
+
+/// Apply one remote text operation, advancing the Lamport clock past it.
+pub fn RichText.apply_op(mut rt: RichText, op: fibrine.text.TextOp) {
+    match op {
+        fibrine.text.TextOp.Insert { id, origin, ch } => {
+            rt.clock = fibrine.core.Lamport.observe(mut rt.clock, id.time)
+            fibrine.text.Rga.integrate(mut rt.rga, fibrine.text.RgaChar { id: id, origin: origin, ch: ch, deleted: false })
+        },
+        fibrine.text.TextOp.Delete { target } => {
+            fibrine.text.Rga.apply(mut rt.rga, op)
+            rt.clock = fibrine.core.Lamport.observe(mut rt.clock, target.time)
+        },
+    }
+}
+
+/// Apply a batch of remote text operations.
+pub fn RichText.apply(mut rt: RichText, ops: Vec<fibrine.text.TextOp>) {
+    for op in ops {
+        RichText.apply_op(mut rt, op)
+    }
+}
+
+/// Mark the visible range `[start_visible_index, end_visible_index)`. Anchors on the first and
+/// last covered character. Returns the created mark operation, or `None` if the range is empty or
+/// out of bounds.
+pub fn RichText.mark(mut rt: RichText, start_visible_index: u64, end_visible_index: u64, mark: Mark, stamp: fibrine.core.Stamp) -> Option<MarkOp> {
+    let len: u64 = fibrine.text.Rga.len(rt.rga)
+    if len == 0u64 || end_visible_index <= start_visible_index || start_visible_index >= len {
+        return Option.None
+    }
+    let end_idx: u64 = if end_visible_index > len { len } else { end_visible_index }
+    let start_id: fibrine.core.OpId = match visible_id_at(rt.rga, start_visible_index) {
+        Option.Some(id) => id,
+        Option.None => return Option.None,
+    }
+    let end_id: fibrine.core.OpId = match visible_id_at(rt.rga, end_idx - 1u64) {
+        Option.Some(id) => id,
+        Option.None => return Option.None,
+    }
+    rt.clock = fibrine.core.Lamport.tick(mut rt.clock)
+    rt.seq += 1u64
+    let op_id: fibrine.core.OpId = fibrine.core.OpId.new(rt.agent, rt.clock.time, rt.seq)
+    let op: MarkOp = MarkOp { id: op_id, mark: mark.clone(), start: start_id, end: end_id, stamp: stamp }
+    put_mark(mut rt.marks, op)
+    rt.marks.sort_by { a, b => a.id.cmp(b.id) }
+    Option.Some(op)
+}
+
+/// Integrate a remote mark operation: LWW by id, a tombstoned id is ignored. Useful to replay a
+/// mark created elsewhere without minting a new id.
+pub fn RichText.apply_mark(mut rt: RichText, op: MarkOp) {
+    if list_has(rt.removed, op.id) { return }
+    rt.clock = fibrine.core.Lamport.observe(mut rt.clock, op.id.time)
+    put_mark(mut rt.marks, op)
+    rt.marks.sort_by { a, b => a.id.cmp(b.id) }
+}
+
+/// Remove the mark with `mark_id` (tombstone). Returns whether a live mark was removed.
+pub fn RichText.unmark(mut rt: RichText, mark_id: fibrine.core.OpId) -> bool {
+    let found: bool = false
+    let kept: Vec<MarkOp> = []
+    for m in rt.marks {
+        if m.id == mark_id {
+            found = true
+        } else {
+            kept.push(m.clone())
+        }
+    }
+    rt.marks = kept
+    if found && !list_has(rt.removed, mark_id) {
+        rt.removed.push(mark_id)
+        let ids: Vec<fibrine.core.OpId> = rt.removed.clone()
+        rt.removed = sorted_unique(mut ids)
+    }
+    found
+}
+
+/// State-based merge: merge the sequences and union the mark sets (LWW by id, tombstones win).
+/// Canonical output: marks sorted by id, tombstones sorted, no tombstoned mark kept live.
+pub fn RichText.merge(a: RichText, b: RichText) -> RichText {
+    let removed: Vec<fibrine.core.OpId> = []
+    for id in a.removed {
+        if !list_has(removed, id) { removed.push(id) }
+    }
+    for id in b.removed {
+        if !list_has(removed, id) { removed.push(id) }
+    }
+    let tombs: Vec<fibrine.core.OpId> = sorted_unique(mut removed)
+    let all: Vec<MarkOp> = []
+    for m in a.marks { put_mark(mut all, m) }
+    for m in b.marks { put_mark(mut all, m) }
+    let live: Vec<MarkOp> = []
+    for m in all {
+        if !list_has(tombs, m.id) { live.push(m.clone()) }
+    }
+    live.sort_by { x, y => x.id.cmp(y.id) }
+    let time: u64 = if b.clock.time > a.clock.time { b.clock.time } else { a.clock.time }
+    let seq: u64 = if b.seq > a.seq { b.seq } else { a.seq }
+    RichText {
+        agent: a.agent,
+        clock: fibrine.core.Lamport { time: time },
+        seq: seq,
+        rga: fibrine.text.Rga.merge(a.rga, b.rga),
+        marks: live,
+        removed: tombs,
+    }
+}
+
+/// Whether two rich texts hold the same replicated state (sequence, marks and tombstones). Local
+/// bookkeeping — replica agent, clock and sequence counter — is ignored.
+pub fn RichText.same(a: RichText, b: RichText) -> bool {
+    a.rga == b.rga && a.marks == b.marks && a.removed == b.removed
+}
+
+/// The visible text.
+pub fn RichText.text(rt: RichText) -> str {
+    fibrine.text.Rga.text(rt.rga)
+}
+
+/// Number of visible characters.
+pub fn RichText.len(rt: RichText) -> u64 {
+    fibrine.text.Rga.len(rt.rga)
+}
+
+/// The live marks covering the character at visible index `visible_index`, in id order.
+pub fn RichText.marks_at(rt: RichText, visible_index: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let target: fibrine.core.OpId = match visible_id_at(rt.rga, visible_index) {
+        Option.Some(id) => id,
+        Option.None => return out,
+    }
+    let pos: u64 = match fibrine.text.Rga.position(rt.rga, target) {
+        Option.Some(p) => p,
+        Option.None => return out,
+    }
+    for m in rt.marks {
+        match (fibrine.text.Rga.position(rt.rga, m.start), fibrine.text.Rga.position(rt.rga, m.end)) {
+            (Option.Some(ps), Option.Some(pe)) => {
+                let lo: u64 = if ps < pe { ps } else { pe }
+                let hi: u64 = if ps < pe { pe } else { ps }
+                if pos >= lo && pos <= hi {
+                    out.push(m.mark.clone())
+                }
+            },
+            _ => (),
+        }
+    }
+    out
+}
+
+/// Every live mark as a resolved visible span, in mark id order. Marks with no visible covered
+/// character are omitted.
+pub fn RichText.spans(rt: RichText) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for m in rt.marks {
+        let ps_opt: Option<u64> = fibrine.text.Rga.position(rt.rga, m.start)
+        let pe_opt: Option<u64> = fibrine.text.Rga.position(rt.rga, m.end)
+        let lo: u64 = match ps_opt {
+            Option.Some(ps) => match pe_opt {
+                Option.Some(pe) => if ps < pe { ps } else { pe },
+                Option.None => continue,
+            },
+            Option.None => continue,
+        }
+        let hi: u64 = match ps_opt {
+            Option.Some(ps) => match pe_opt {
+                Option.Some(pe) => if ps < pe { pe } else { ps },
+                Option.None => continue,
+            },
+            Option.None => continue,
+        }
+        let seen: u64 = 0u64
+        let first: Option<u64> = Option.None
+        let last: Option<u64> = Option.None
+        let idx: u64 = 0u64
+        while idx < rt.rga.chars.len() {
+            if !rt.rga.chars[idx].deleted {
+                if idx >= lo && idx <= hi {
+                    if first == Option.None { first = Option.Some(seen) }
+                    last = Option.Some(seen)
+                }
+                seen += 1u64
+            }
+            idx += 1u64
+        }
+        match first {
+            Option.Some(s) => match last {
+                Option.Some(e) => out.push(Span { id: m.id, mark: m.mark.clone(), start: s, end: e + 1u64 }),
+                Option.None => (),
+            },
+            Option.None => (),
+        }
+    }
+    out
+}

@@ -1,0 +1,124 @@
+namespace fibrine.richtext
+
+test "richtext: mark spans survive an insert inside the span (expand)" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "abcd")
+    let _m = RichText.mark(mut a, 1u64, 3u64, Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    assert RichText.marks_at(a, 0u64).len() == 0u64
+    assert RichText.marks_at(a, 1u64).len() == 1u64
+    assert RichText.marks_at(a, 2u64).len() == 1u64
+    assert RichText.marks_at(a, 3u64).len() == 0u64
+    let b: RichText = RichText.merge(RichText.new_agent(2u32), a)
+    let _ins: Vec<fibrine.text.TextOp> = RichText.insert(mut b, 2u64, "X")
+    let merged: RichText = RichText.merge(a, b)
+    assert RichText.text(merged) == "abXcd"
+    assert RichText.marks_at(merged, 1u64).len() == 1u64
+    assert RichText.marks_at(merged, 2u64).len() == 1u64
+    assert RichText.marks_at(merged, 3u64).len() == 1u64
+    assert RichText.marks_at(merged, 4u64).len() == 0u64
+    let spans: Vec<Span> = RichText.spans(merged)
+    assert spans.len() == 1u64
+    assert spans[0].start == 1u64 && spans[0].end == 4u64
+}
+
+test "richtext: concurrent annotations merge" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "hello")
+    let b: RichText = RichText.merge(RichText.new_agent(2u32), a)
+    let ma = RichText.mark(mut a, 0u64, 5u64, Mark.Bold, fibrine.core.Stamp.new(5u64, 1u32))
+    let mb = RichText.mark(mut b, 0u64, 5u64, Mark.Italic, fibrine.core.Stamp.new(5u64, 2u32))
+    let ab: RichText = RichText.merge(a, b)
+    let ba: RichText = RichText.merge(b, a)
+    assert RichText.same(ab, ba)
+    assert RichText.text(ab) == "hello"
+    assert RichText.marks_at(ab, 2u64).len() == 2u64
+    assert RichText.marks_at(ab, 2u64).contains(Mark.Bold)
+    assert RichText.marks_at(ab, 2u64).contains(Mark.Italic)
+    let _ = ma
+    let _ = mb
+}
+
+test "richtext: payload marks (link, comment) and unmark" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "click here")
+    let _l = RichText.mark(mut a, 0u64, 5u64, Mark.Link { href: "https://example.org" }, fibrine.core.Stamp.new(1u64, 1u32))
+    let _c = RichText.mark(mut a, 6u64, 10u64, Mark.Comment { id: "c1" }, fibrine.core.Stamp.new(2u64, 1u32))
+    let at1: Vec<Mark> = RichText.marks_at(a, 1u64)
+    assert at1.len() == 1u64
+    assert at1[0] == Mark.Link { href: "https://example.org" }
+    let at7: Vec<Mark> = RichText.marks_at(a, 7u64)
+    assert at7.len() == 1u64
+    assert at7[0] == Mark.Comment { id: "c1" }
+    let spans: Vec<Span> = RichText.spans(a)
+    assert spans.len() == 2u64
+    assert spans[0].start == 0u64 && spans[0].end == 5u64
+    assert spans[1].start == 6u64 && spans[1].end == 10u64
+    let id: fibrine.core.OpId = a.marks[0u64].id
+    let removed: bool = RichText.unmark(mut a, id)
+    assert removed
+    assert a.marks.len() == 1u64
+    assert RichText.marks_at(a, 1u64).len() == 0u64
+}
+
+test "richtext: deleting covered characters keeps marks consistent" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "abcdef")
+    let _m = RichText.mark(mut a, 1u64, 5u64, Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    let _d1: Vec<fibrine.text.TextOp> = RichText.delete(mut a, 1u64, 1u64)
+    assert RichText.text(a) == "acdef"
+    assert RichText.marks_at(a, 0u64).len() == 0u64
+    assert RichText.marks_at(a, 1u64).len() == 1u64
+    let spans1: Vec<Span> = RichText.spans(a)
+    assert spans1.len() == 1u64
+    assert spans1[0].start == 1u64 && spans1[0].end == 4u64
+    let _d2: Vec<fibrine.text.TextOp> = RichText.delete(mut a, 3u64, 1u64)
+    assert RichText.text(a) == "acdf"
+    let spans2: Vec<Span> = RichText.spans(a)
+    assert spans2[0].start == 1u64 && spans2[0].end == 3u64
+    let _d3: Vec<fibrine.text.TextOp> = RichText.delete(mut a, 1u64, 2u64)
+    assert RichText.text(a) == "af"
+    assert RichText.marks_at(a, 0u64).len() == 0u64
+    assert RichText.marks_at(a, 1u64).len() == 0u64
+    assert RichText.spans(a).len() == 0u64
+}
+
+test "richtext: merge commutes, is idempotent and associative" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _oa: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "abc")
+    let _ma = RichText.mark(mut a, 0u64, 2u64, Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    let b: RichText = RichText.new_agent(2u32)
+    let _ob: Vec<fibrine.text.TextOp> = RichText.insert(mut b, 0u64, "xyz")
+    let _mb = RichText.mark(mut b, 0u64, 1u64, Mark.Italic, fibrine.core.Stamp.new(1u64, 2u32))
+    let ab: RichText = RichText.merge(a, b)
+    let ba: RichText = RichText.merge(b, a)
+    assert RichText.same(ab, ba)
+    assert RichText.merge(a, a) == a
+    assert RichText.merge(b, b) == b
+    assert RichText.same(RichText.merge(ab, a), RichText.merge(a, ba))
+    assert RichText.text(ab) == RichText.text(ba)
+    assert RichText.spans(ab) == RichText.spans(ba)
+}
+
+test "richtext: deterministic ordering of marks and spans" {
+    let a: RichText = RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = RichText.insert(mut a, 0u64, "hello")
+    let _m1 = RichText.mark(mut a, 0u64, 5u64, Mark.Bold, fibrine.core.Stamp.new(3u64, 1u32))
+    let _m2 = RichText.mark(mut a, 0u64, 5u64, Mark.Italic, fibrine.core.Stamp.new(1u64, 1u32))
+    let _m3 = RichText.mark(mut a, 0u64, 5u64, Mark.Link { href: "h" }, fibrine.core.Stamp.new(2u64, 1u32))
+    assert a.marks.len() == 3u64
+    for i in 1..a.marks.len() {
+        assert a.marks[i - 1u64].id < a.marks[i].id
+    }
+    let at: Vec<Mark> = RichText.marks_at(a, 2u64)
+    assert at.len() == 3u64
+    assert at[0] == Mark.Bold
+    assert at[1] == Mark.Italic
+    assert at[2] == Mark.Link { href: "h" }
+    let spans: Vec<Span> = RichText.spans(a)
+    for i in 1..spans.len() {
+        assert spans[i - 1u64].id < spans[i].id
+        assert spans[i - 1u64].start == 0u64 && spans[i - 1u64].end == 5u64
+    }
+    let m: RichText = RichText.merge(a, a)
+    assert m.marks == a.marks
+}

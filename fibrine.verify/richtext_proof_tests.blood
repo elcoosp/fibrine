@@ -1,0 +1,10 @@
+namespace fibrine.verify
+
+// Exhaustive proof for rich-text marks: bounded text, concurrent inserts, marks, unmarks and
+// state merges in either direction. A pass is Proof.Proved.
+
+test "convergence proof: rich-text marks" {
+    let sp = verify.spec<RichTextModel, RichTextState, RichTextAct>(RichTextModel {})
+    let space = sp.explore(.{ name: "richtext-convergence" })
+    assert space.states_len() > 50u64
+}

@@ -1,0 +1,220 @@
+/// fibrine.verify — convergence model for `fibrine.richtext.RichText`.
+///
+/// Three fixed character nodes (one root and two concurrent children of it) and one fixed mark
+/// operation anchored on the first child span. Either replica can insert, delete, annotate and
+/// unmark, and the two merge in either direction. The invariants are the merge laws,
+/// convergence, and canonical ordering of the mark set and tombstone list.
+namespace fibrine.verify
+
+/// Character node `n` of the fixed three-node universe.
+pub fn rtext_node(n: u8) -> fibrine.text.TextOp {
+    let root: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    match n {
+        0u8 => fibrine.text.TextOp.Insert { id: root, origin: Option.None, ch: 97u32 },
+        1u8 => fibrine.text.TextOp.Insert {
+            id: fibrine.core.OpId.new(1u32, 2u64, 2u64),
+            origin: Option.Some(root),
+            ch: 98u32,
+        },
+        _ => fibrine.text.TextOp.Insert {
+            id: fibrine.core.OpId.new(2u32, 2u64, 2u64),
+            origin: Option.Some(root),
+            ch: 99u32,
+        },
+    }
+}
+
+/// The fixed mark operation: bold, anchored on nodes 0 and 1.
+pub fn rtext_mark_op() -> fibrine.richtext.MarkOp {
+    let start: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    let end: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 2u64, 2u64)
+    fibrine.richtext.MarkOp {
+        id: fibrine.core.OpId.new(1u32, 3u64, 3u64),
+        mark: fibrine.richtext.Mark.Bold,
+        start: start,
+        end: end,
+        stamp: fibrine.core.Stamp.new(1u64, 1u32),
+    }
+}
+
+@derive(Eq, Hash)
+pub struct RichTextState {
+    pub a: fibrine.richtext.RichText
+    pub b: fibrine.richtext.RichText
+    pub a_got_b: bool
+    pub b_got_a: bool
+}
+
+@derive(Copy, Eq, Hash)
+pub enum RichTextAct {
+    InsertA { node: u8 }
+    InsertB { node: u8 }
+    DeleteA { node: u8 }
+    DeleteB { node: u8 }
+    MarkA
+    MarkB
+    UnmarkA
+    UnmarkB
+    MergeAB
+    MergeBA
+}
+
+@derive(Copy)
+pub struct RichTextModel {}
+
+impl verify.Named<RichTextAct> for RichTextModel {
+    fn action_name(_m: Self, a: RichTextAct) -> str {
+        match a {
+            RichTextAct.InsertA { node } => "insertA ${node}",
+            RichTextAct.InsertB { node } => "insertB ${node}",
+            RichTextAct.DeleteA { node } => "deleteA ${node}",
+            RichTextAct.DeleteB { node } => "deleteB ${node}",
+            RichTextAct.MarkA => "markA",
+            RichTextAct.MarkB => "markB",
+            RichTextAct.UnmarkA => "unmarkA",
+            RichTextAct.UnmarkB => "unmarkB",
+            RichTextAct.MergeAB => "mergeAB",
+            RichTextAct.MergeBA => "mergeBA",
+        }
+    }
+}
+
+/// Drop local bookkeeping (clock, sequence counter) so states compare on replicated content only.
+priv fn rtext_pack(a: fibrine.richtext.RichText, b: fibrine.richtext.RichText, a_got_b: bool, b_got_a: bool) -> RichTextState {
+    let na: fibrine.richtext.RichText = a.clone()
+    let nb: fibrine.richtext.RichText = b.clone()
+    na.clock = fibrine.core.Lamport { time: 0u64 }
+    na.seq = 0u64
+    nb.clock = fibrine.core.Lamport { time: 0u64 }
+    nb.seq = 0u64
+    RichTextState { a: na, b: nb, a_got_b: a_got_b, b_got_a: b_got_a }
+}
+
+pub fn rtext_step(s: RichTextState, a: RichTextAct) -> Option<RichTextState> {
+    match a {
+        RichTextAct.InsertA { node } => {
+            let na: fibrine.richtext.RichText = s.a.clone()
+            fibrine.richtext.RichText.apply_op(mut na, rtext_node(node))
+            Option.Some(rtext_pack(na, s.b, s.a_got_b, false))
+        },
+        RichTextAct.InsertB { node } => {
+            let nb: fibrine.richtext.RichText = s.b.clone()
+            fibrine.richtext.RichText.apply_op(mut nb, rtext_node(node))
+            Option.Some(rtext_pack(s.a, nb, false, s.b_got_a))
+        },
+        RichTextAct.DeleteA { node } => {
+            let na: fibrine.richtext.RichText = s.a.clone()
+            match rtext_node(node) {
+                fibrine.text.TextOp.Insert { id, .. } => {
+                    fibrine.richtext.RichText.apply_op(mut na, fibrine.text.TextOp.Delete { target: id })
+                },
+                _ => (),
+            }
+            Option.Some(rtext_pack(na, s.b, s.a_got_b, false))
+        },
+        RichTextAct.DeleteB { node } => {
+            let nb: fibrine.richtext.RichText = s.b.clone()
+            match rtext_node(node) {
+                fibrine.text.TextOp.Insert { id, .. } => {
+                    fibrine.richtext.RichText.apply_op(mut nb, fibrine.text.TextOp.Delete { target: id })
+                },
+                _ => (),
+            }
+            Option.Some(rtext_pack(s.a, nb, false, s.b_got_a))
+        },
+        RichTextAct.MarkA => {
+            let na: fibrine.richtext.RichText = s.a.clone()
+            fibrine.richtext.RichText.apply_mark(mut na, rtext_mark_op())
+            Option.Some(rtext_pack(na, s.b, s.a_got_b, false))
+        },
+        RichTextAct.MarkB => {
+            let nb: fibrine.richtext.RichText = s.b.clone()
+            fibrine.richtext.RichText.apply_mark(mut nb, rtext_mark_op())
+            Option.Some(rtext_pack(s.a, nb, false, s.b_got_a))
+        },
+        RichTextAct.UnmarkA => {
+            let na: fibrine.richtext.RichText = s.a.clone()
+            let _removed: bool = fibrine.richtext.RichText.unmark(mut na, rtext_mark_op().id)
+            Option.Some(rtext_pack(na, s.b, s.a_got_b, false))
+        },
+        RichTextAct.UnmarkB => {
+            let nb: fibrine.richtext.RichText = s.b.clone()
+            let _removed: bool = fibrine.richtext.RichText.unmark(mut nb, rtext_mark_op().id)
+            Option.Some(rtext_pack(s.a, nb, false, s.b_got_a))
+        },
+        RichTextAct.MergeAB => Option.Some(rtext_pack(
+            fibrine.richtext.RichText.merge(s.a, s.b),
+            s.b,
+            true,
+            s.b_got_a,
+        )),
+        RichTextAct.MergeBA => Option.Some(rtext_pack(
+            s.a,
+            fibrine.richtext.RichText.merge(s.b, s.a),
+            s.a_got_b,
+            true,
+        )),
+    }
+}
+
+priv fn rtext_canonical(rt: fibrine.richtext.RichText) -> bool {
+    for i in 1..rt.marks.len() {
+        if rt.marks[i - 1u64].id >= rt.marks[i].id { return false }
+    }
+    for i in 1..rt.removed.len() {
+        if rt.removed[i - 1u64] >= rt.removed[i] { return false }
+    }
+    for m in rt.marks {
+        for id in rt.removed {
+            if m.id == id { return false }
+        }
+    }
+    true
+}
+
+pub fn rtext_check(s: RichTextState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.richtext.RichText = fibrine.richtext.RichText.merge(s.a, s.b)
+    let ba: fibrine.richtext.RichText = fibrine.richtext.RichText.merge(s.b, s.a)
+    if !fibrine.richtext.RichText.same(ab, ba) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("commutativity")))
+    }
+    if fibrine.richtext.RichText.merge(s.a, s.a) != s.a || fibrine.richtext.RichText.merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("idempotence")))
+    }
+    if !fibrine.richtext.RichText.same(fibrine.richtext.RichText.merge(ab, s.a), fibrine.richtext.RichText.merge(s.a, ba)) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && !fibrine.richtext.RichText.same(s.a, s.b) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("convergence")))
+    }
+    if !rtext_canonical(s.a) || !rtext_canonical(s.b) || !rtext_canonical(ab) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("canonical")))
+    }
+}
+
+impl verify.Model<RichTextState, RichTextAct> for RichTextModel {
+    fn init(_m: Self, mut out: Vec<RichTextState>) {
+        out.push(RichTextState {
+            a: fibrine.richtext.RichText.new_agent(1u32),
+            b: fibrine.richtext.RichText.new_agent(2u32),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: RichTextState, mut out: Vec<RichTextAct>) {
+        for node: u8 in 0..3u8 {
+            out.push(RichTextAct.InsertA { node: node })
+            out.push(RichTextAct.InsertB { node: node })
+            out.push(RichTextAct.DeleteA { node: node })
+            out.push(RichTextAct.DeleteB { node: node })
+        }
+        out.push(RichTextAct.MarkA)
+        out.push(RichTextAct.MarkB)
+        out.push(RichTextAct.UnmarkA)
+        out.push(RichTextAct.UnmarkB)
+        out.push(RichTextAct.MergeAB)
+        out.push(RichTextAct.MergeBA)
+    }
+    fn step(_m: Self, s: RichTextState, a: RichTextAct) -> Option<RichTextState> { rtext_step(s, a) }
+    fn check(_m: Self, s: RichTextState, mut broken: Vec<verify.FailureId>) { rtext_check(s, mut broken) }
+}
