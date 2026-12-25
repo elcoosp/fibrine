@@ -50,3 +50,52 @@ test "mutation gate: a non-commutative merge is caught (Proof.Violated, not Prov
     }
     assert violated
 }
+
+test "mutation gate: LWW-register right-biased merge is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenLwwModel, LwwState, LwwAct>(BrokenLwwModel {})
+    let proof = sp.try_explore(.{ name: "broken-lww" }).verdict
+    let verdict = verify.breaks("lww-right-biased", proof, .{ op: .Some("broken-lww"), kind: .Some(verify.FailureKind.Custom("commutativity")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: OR-Set left-biased merge (drops remote adds) is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenOrSetModel, OrSetState, OrSetAct>(BrokenOrSetModel {})
+    let proof = sp.try_explore(.{ name: "broken-orset" }).verdict
+    let verdict = verify.breaks("orset-left-biased", proof, .{ op: .Some("orset"), kind: .Some(verify.FailureKind.Custom("commutativity")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: MV-register merge that does not deduplicate entries is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenMvModel, MvState, MvAct>(BrokenMvModel {})
+    let proof = sp.try_explore(.{ name: "broken-mv" }).verdict
+    let verdict = verify.breaks("mv-non-dedup", proof, .{ op: .Some("mv"), kind: .Some(verify.FailureKind.Custom("idempotence")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: PN-counter merge that sums components (max -> sum) is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenPnModel, PnState, PnAct>(BrokenPnModel {})
+    let proof = sp.try_explore(.{ name: "broken-pncounter" }).verdict
+    let verdict = verify.breaks("pncounter-sum", proof, .{ op: .Some("pncounter"), kind: .Some(verify.FailureKind.Custom("idempotence")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: LWW-map left-biased merge (ignores newer stamps) is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenMapModel, MapState, MapAct>(BrokenMapModel {})
+    let proof = sp.try_explore(.{ name: "broken-lwwmap" }).verdict
+    let verdict = verify.breaks("lwwmap-left-biased", proof, .{ op: .Some("lwwmap"), kind: .Some(verify.FailureKind.Custom("commutativity")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: RGA text merge that concatenates in arrival order is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenRgaModel, TextState, TextAct>(BrokenRgaModel {})
+    let proof = sp.try_explore(.{ name: "broken-rga" }).verdict
+    let verdict = verify.breaks("rga-concat", proof, .{ op: .Some("rga"), kind: .Some(verify.FailureKind.Custom("idempotence")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: Fugue text merge that concatenates in arrival order is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenFugueModel, FugueState, FugueAct>(BrokenFugueModel {})
+    let proof = sp.try_explore(.{ name: "broken-fugue" }).verdict
+    let verdict = verify.breaks("fugue-concat", proof, .{ op: .Some("fugue"), kind: .Some(verify.FailureKind.Custom("idempotence")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}

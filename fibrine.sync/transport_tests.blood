@@ -1,0 +1,254 @@
+/// fibrine.sync — transport chaos over `std.sim.SimNet`.
+///
+/// A small UDP message bus built directly on `std.sys.Net` carries encoded `SyncMessage`s between
+/// two peers. The simulation's tape-driven faults inject drops, delay/jitter (reordering), and
+/// symmetric partitions; the test duplicates datagrams as retransmissions would. Delivery is
+/// unreliable in every direction during the fault window, yet after healing and one final
+/// anti-entropy round `pull`/`absorb` must leave both logs identical.
+namespace fibrine.sync
+
+// ---------------------------------------------------------------------------------------------
+// SyncMessage wire encoding (test-local little-endian codec)
+// ---------------------------------------------------------------------------------------------
+
+priv fn tr_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn tr_u64(b: [u8], at: u64) -> u64 {
+    tr_u32(b, at).to_u64() | (tr_u32(b, at + 4u64).to_u64() << 32u64)
+}
+
+pub fn encode_sync_message(msg: SyncMessage) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_u32_le(msg.from_state.clocks.len().to_u32())
+    for c in msg.from_state.clocks {
+        out.push_u32_le(c.agent)
+        out.push_u64_le(c.seq)
+    }
+    out.push_u32_le(msg.ops.len().to_u32())
+    for r in msg.ops {
+        out.push_u32_le(r.id.agent)
+        out.push_u64_le(r.id.time)
+        out.push_u64_le(r.id.seq)
+        out.push_u32_le(r.payload.len().to_u32())
+        out.push_bytes(r.payload.view_of())
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+pub fn decode_sync_message(b: [u8]) -> SyncMessage {
+    let at: u64 = 0u64
+    let nclocks: u64 = tr_u32(b, at).to_u64()
+    at += 4u64
+    let clocks: Vec<AgentClock> = []
+    for _i in 0..nclocks {
+        let agent: u32 = tr_u32(b, at)
+        at += 4u64
+        let seq: u64 = tr_u64(b, at)
+        at += 8u64
+        clocks.push(AgentClock { agent: agent, seq: seq })
+    }
+    let nops: u64 = tr_u32(b, at).to_u64()
+    at += 4u64
+    let ops: Vec<OpRecord> = []
+    for _i in 0..nops {
+        let agent: u32 = tr_u32(b, at)
+        at += 4u64
+        let time: u64 = tr_u64(b, at)
+        at += 8u64
+        let seq: u64 = tr_u64(b, at)
+        at += 8u64
+        let plen: u64 = tr_u32(b, at).to_u64()
+        at += 4u64
+        let payload: Vec<u8> = []
+        for i in 0..plen {
+            payload.push(b[at + i])
+        }
+        at += plen
+        ops.push(OpRecord { id: fibrine.core.OpId.new(agent, time, seq), payload: payload })
+    }
+    SyncMessage { from_state: StateVector { clocks: clocks }, ops: ops }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Message bus over std.sys.Net (SimNet UDP loopback endpoints)
+// ---------------------------------------------------------------------------------------------
+
+priv fn tr_close(move fd: std.os.Fd) needs { std.sys.Net } {
+    let _ = try std.sys.Net.close(move fd)
+}
+
+priv fn tr_bind(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Net.socket(.V4, std.sys.SockKind.Datagram)?
+    let bound: Result<(), std.sys.IoError> = try { .Ok(std.sys.Net.bind(fd, std.sys.SocketAddr.localhost(port))?) } catch { e => .Err(e) }
+    match bound {
+        .Ok(_) => fd,
+        .Err(e) => {
+            tr_close(move fd)
+            fail e
+        },
+    }
+}
+
+priv fn tr_send_bytes(fd: std.os.Fd, to_port: u16, raw: [u8], copies: u64) needs { std.sys.Net } fails { std.sys.IoError } {
+    for _i in 0..copies {
+        let _: u64 = std.sys.Net.send_to(fd, std.sys.SocketAddr.localhost(to_port), raw)?
+    }
+}
+
+/// Sends `pull(local, remote_index)` to the peer's mailbox; `copies == 2` emulates a duplicate.
+priv fn tr_send_pull(
+    fd: std.os.Fd,
+    to_port: u16,
+    local: OpLog,
+    remote: OpLog,
+    copies: u64,
+) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let msg: SyncMessage = pull(local, MerkleIndex.from_log(remote))
+    let raw: Vec<u8> = encode_sync_message(msg)
+    tr_send_bytes(fd, to_port, raw.view_of(), copies)?
+    copies
+}
+
+/// Receives every datagram currently queued in `fd` and decodes it.
+priv fn tr_drain(fd: std.os.Fd) -> Vec<SyncMessage> needs { std.sys.Net } fails { std.sys.IoError } {
+    let out: Vec<SyncMessage> = []
+    let more: bool = true
+    while more {
+        let avail: u64 = std.sys.Net.readable(fd)?
+        if avail == 0u64 {
+            more = false
+        } else {
+            let into: std.bytes.Bytes = std.bytes.Bytes.new()
+            let _info: std.sys.DatagramInfo = std.sys.Net.recv_from(fd, mut into, 65536u64)?
+            let raw: Vec<u8> = std.bytes.Bytes.into_vec(into)
+            out.push(decode_sync_message(raw))
+        }
+    }
+    out
+}
+
+/// Absorbs every datagram queued in `fd` into `log`, returning how many were delivered.
+priv fn tr_receive_into(fd: std.os.Fd, mut log: OpLog) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let received: Vec<SyncMessage> = tr_drain(fd)?
+    for m in received {
+        absorb(mut log, m)
+    }
+    received.len()
+}
+
+priv fn tr_seed_log(agent: u32, n: u64) -> OpLog {
+    let log: OpLog = OpLog.new()
+    for i in 1..=n {
+        let r: OpRecord = OpRecord {
+            id: fibrine.core.OpId.new(agent, i, i),
+            payload: std.bytes.of_str("transport-op-${agent}-${i}"),
+        }
+        OpLog.append(mut log, r.id, r.payload.clone())
+    }
+    log
+}
+
+test "transport chaos: SimNet UDP bus (partitions, drops, reordering, duplication) converges after heal + final pull/absorb round" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        std.sim.Env.seed(20261225u64)
+        let la: OpLog = tr_seed_log(1u32, 5u64)
+        let lb: OpLog = tr_seed_log(2u32, 4u64)
+
+        let fd_a: std.os.Fd = tr_bind(9101u16)?
+        defer tr_close(move fd_a)
+        let fd_b: std.os.Fd = tr_bind(9102u16)?
+        defer tr_close(move fd_b)
+        let port_a: u16 = std.sys.Net.local_port(fd_a)?
+        let port_b: u16 = std.sys.Net.local_port(fd_b)?
+
+        let ep_a: std.sim.Endpoint = std.sim.Endpoint.loopback(port_a)
+        let ep_b: std.sim.Endpoint = std.sim.Endpoint.loopback(port_b)
+        let fault_sent: u64 = 0u64
+        let fault_recv: u64 = 0u64
+
+        // Fault window: tape-driven drops, per-datagram delay + jitter (reordering), and a
+        // symmetric partition for the first round. Duplicate datagrams model retransmissions.
+        std.sim.Env.set_net_faults(std.sim.NetFaults {
+            drop_one_in: 2u64,
+            base_delay_ns: 2_000_000u64,
+            max_jitter_ns: 15_000_000u64,
+        })
+        std.sim.Env.partition_both(ep_a, ep_b)
+
+        // Round 0: both directions are partitioned; every datagram is lost.
+        fault_sent += tr_send_pull(fd_a, port_b, la, lb, 1u64)?
+        fault_sent += tr_send_pull(fd_b, port_a, lb, la, 1u64)?
+        std.sim.Env.advance_ns(50_000_000u64)
+        fault_recv += tr_receive_into(fd_b, mut lb)?
+        fault_recv += tr_receive_into(fd_a, mut la)?
+
+        // Heal the partition; drops and reordering continue.
+        std.sim.NetCtrl.heal_all()
+        for round in 0..3u64 {
+            let copies_a: u64 = if round == 1u64 { 2u64 } else { 1u64 }
+            fault_sent += tr_send_pull(fd_a, port_b, la, lb, copies_a)?
+            fault_sent += tr_send_pull(fd_b, port_a, lb, la, 1u64)?
+            std.sim.Env.advance_ns(50_000_000u64)
+            fault_recv += tr_receive_into(fd_b, mut lb)?
+            fault_recv += tr_receive_into(fd_a, mut la)?
+        }
+        // The fault window actually lost traffic; convergence below is not vacuous.
+        assert fault_recv < fault_sent
+
+        // Heal the network completely and drain anything still in flight.
+        std.sim.NetCtrl.heal_all()
+        std.sim.Env.set_net_faults(std.sim.NetFaults.none())
+        std.sim.Env.advance_ns(50_000_000u64)
+        let _stragglers_b: u64 = tr_receive_into(fd_b, mut lb)?
+        let _stragglers_a: u64 = tr_receive_into(fd_a, mut la)?
+
+        // One final clean anti-entropy round over the same bus.
+        let final_sent_a: u64 = tr_send_pull(fd_a, port_b, la, lb, 1u64)?
+        let final_sent_b: u64 = tr_send_pull(fd_b, port_a, lb, la, 1u64)?
+        assert final_sent_a == 1u64 && final_sent_b == 1u64
+        std.sim.Env.advance_ns(10_000_000u64)
+        let final_got_b: u64 = tr_receive_into(fd_b, mut lb)?
+        let final_got_a: u64 = tr_receive_into(fd_a, mut la)?
+        assert final_got_a == 1u64 && final_got_b == 1u64
+
+        assert logs_equal(la, lb)
+        assert la.ops.len() == 9u64
+
+        // A local sync_round now finds nothing left to exchange.
+        let sent: Vec<u64> = sync_round(mut la, mut lb)
+        assert sent[0] == 0u64 && sent[1] == 0u64
+    }
+}
+
+test "transport chaos: sync_round converges over a clean SimNet bus encoding round-trip" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } {
+        std.sim.Env.seed(7u64)
+        let a: OpLog = tr_seed_log(1u32, 3u64)
+        let b: OpLog = tr_seed_log(2u32, 3u64)
+
+        // Wire round-trip preserves pull results exactly.
+        let msg: SyncMessage = pull(a, MerkleIndex.from_log(b))
+        let raw: Vec<u8> = encode_sync_message(msg)
+        let decoded: SyncMessage = decode_sync_message(raw)
+        assert decoded == msg
+        assert decoded.ops.len() == 3u64
+
+        // Clean exchange through the same transport, then sync_round finishes convergence.
+        let fd_a: std.os.Fd = tr_bind(9111u16)?
+        defer tr_close(move fd_a)
+        let fd_b: std.os.Fd = tr_bind(9112u16)?
+        defer tr_close(move fd_b)
+        std.sim.NetCtrl.heal_all()
+        std.sim.Env.set_net_faults(std.sim.NetFaults.none())
+        let _s1: u64 = tr_send_pull(fd_a, 9112u16, a, b, 1u64)?
+        let _s2: u64 = tr_send_pull(fd_b, 9111u16, b, a, 1u64)?
+        std.sim.Env.advance_ns(1_000_000u64)
+        let _g1: u64 = tr_receive_into(fd_b, mut b)?
+        let _g2: u64 = tr_receive_into(fd_a, mut a)?
+        assert logs_equal(a, b)
+        let sent: Vec<u64> = sync_round(mut a, mut b)
+        assert sent[0] == 0u64 && sent[1] == 0u64
+    }
+}

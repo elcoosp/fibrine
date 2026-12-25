@@ -1,0 +1,460 @@
+/// fibrine.verify — deliberately broken CRDT merge functions and models for the mutation gate.
+///
+/// Each mutant keeps the reachable state space of its real model (same `init`/`actions` and local
+/// operations) but replaces the merge with a plausible defect: dropped remote data, duplicated
+/// entries on merge, summed counter components, or arrival-order concatenation. The convergence
+/// invariants of the real model must report `Proof.Violated` on every one of them.
+namespace fibrine.verify
+
+// ---------------------------------------------------------------------------------------------
+// OR-Set: left-biased merge drops the remote replica's additions and tombstones.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_orset_merge(a: fibrine.core.OrSet<u8>, b: fibrine.core.OrSet<u8>) -> fibrine.core.OrSet<u8> {
+    a.clone()
+}
+
+@derive(Copy)
+pub struct BrokenOrSetModel {}
+
+impl verify.Named<OrSetAct> for BrokenOrSetModel {
+    fn action_name(_m: Self, a: OrSetAct) -> str {
+        verify.Named.action_name(OrSetModel {}, a)
+    }
+}
+
+priv fn broken_orset_step(s: OrSetState, a: OrSetAct) -> Option<OrSetState> {
+    match a {
+        OrSetAct.MergeAB => Option.Some(OrSetState {
+            a: broken_orset_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        OrSetAct.MergeBA => Option.Some(OrSetState {
+            a: s.a.clone(),
+            b: broken_orset_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => orset_step(s, a),
+    }
+}
+
+priv fn broken_orset_check(s: OrSetState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.core.OrSet<u8> = broken_orset_merge(s.a, s.b)
+    let ba: fibrine.core.OrSet<u8> = broken_orset_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("orset", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_orset_merge(s.a, s.a) != s.a || broken_orset_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("orset", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_orset_merge(ab, s.a) != broken_orset_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("orset", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("orset", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<OrSetState, OrSetAct> for BrokenOrSetModel {
+    fn init(_m: Self, mut out: Vec<OrSetState>) {
+        out.push(OrSetState {
+            a: fibrine.core.OrSet.new(),
+            b: fibrine.core.OrSet.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: OrSetState, mut out: Vec<OrSetAct>) { orset_choices(mut out) }
+    fn step(_m: Self, s: OrSetState, a: OrSetAct) -> Option<OrSetState> { broken_orset_step(s, a) }
+    fn check(_m: Self, s: OrSetState, mut broken: Vec<verify.FailureId>) { broken_orset_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// MV-register: merge concatenates entries without deduplicating by stamp.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_mv_merge(a: fibrine.core.Mv<u8>, b: fibrine.core.Mv<u8>) -> fibrine.core.Mv<u8> {
+    let entries: Vec<fibrine.core.MvEntry<u8>> = a.entries.clone()
+    for e in b.entries {
+        entries.push(fibrine.core.MvEntry { stamp: e.stamp, value: e.value })
+    }
+    entries.sort_by { x, y => x.stamp.cmp(y.stamp) }
+    fibrine.core.Mv { entries: entries }
+}
+
+@derive(Copy)
+pub struct BrokenMvModel {}
+
+impl verify.Named<MvAct> for BrokenMvModel {
+    fn action_name(_m: Self, a: MvAct) -> str {
+        verify.Named.action_name(MvModel {}, a)
+    }
+}
+
+priv fn broken_mv_step(s: MvState, a: MvAct) -> Option<MvState> {
+    match a {
+        MvAct.MergeAB => Option.Some(MvState {
+            a: broken_mv_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        MvAct.MergeBA => Option.Some(MvState {
+            a: s.a.clone(),
+            b: broken_mv_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => mv_step(s, a),
+    }
+}
+
+priv fn broken_mv_check(s: MvState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.core.Mv<u8> = broken_mv_merge(s.a, s.b)
+    let ba: fibrine.core.Mv<u8> = broken_mv_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("mv", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_mv_merge(s.a, s.a) != s.a || broken_mv_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("mv", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_mv_merge(ab, s.a) != broken_mv_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("mv", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("mv", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<MvState, MvAct> for BrokenMvModel {
+    fn init(_m: Self, mut out: Vec<MvState>) {
+        out.push(MvState { a: fibrine.core.Mv.new(), b: fibrine.core.Mv.new(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: MvState, mut out: Vec<MvAct>) {
+        for time: u8 in 1..3u8 {
+            out.push(MvAct.AssignA { time: time })
+            out.push(MvAct.AssignB { time: time })
+        }
+        out.push(MvAct.MergeAB)
+        out.push(MvAct.MergeBA)
+    }
+    fn step(_m: Self, s: MvState, a: MvAct) -> Option<MvState> { broken_mv_step(s, a) }
+    fn check(_m: Self, s: MvState, mut broken: Vec<verify.FailureId>) { broken_mv_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// PN-counter: merge sums the two replicas' per-agent components instead of taking the max.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_pn_merge(a: fibrine.core.PnCounter, b: fibrine.core.PnCounter) -> fibrine.core.PnCounter {
+    let agents: Vec<u32> = []
+    for e in a.entries { if !agents.contains(e.agent) { agents.push(e.agent) } }
+    for e in b.entries { if !agents.contains(e.agent) { agents.push(e.agent) } }
+    agents.sort()
+    let out: Vec<fibrine.core.PnEntry> = []
+    for agent in agents {
+        let ea: fibrine.core.PnEntry = fibrine.core.PnCounter.entry(a, agent)
+        let eb: fibrine.core.PnEntry = fibrine.core.PnCounter.entry(b, agent)
+        out.push(fibrine.core.PnEntry {
+            agent: agent,
+            inc: ea.inc + eb.inc,
+            dec: ea.dec + eb.dec,
+        })
+    }
+    fibrine.core.PnCounter { entries: out }
+}
+
+@derive(Copy)
+pub struct BrokenPnModel {}
+
+impl verify.Named<PnAct> for BrokenPnModel {
+    fn action_name(_m: Self, a: PnAct) -> str {
+        verify.Named.action_name(PnModel {}, a)
+    }
+}
+
+priv fn broken_pn_choices(mut out: Vec<PnAct>) {
+    out.push(PnAct.IncA)
+    out.push(PnAct.DecA)
+    out.push(PnAct.IncB)
+    out.push(PnAct.DecB)
+    out.push(PnAct.MergeAB)
+    out.push(PnAct.MergeBA)
+}
+
+priv fn broken_pn_step(s: PnState, a: PnAct) -> Option<PnState> {
+    match a {
+        PnAct.MergeAB => Option.Some(PnState {
+            a: broken_pn_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        PnAct.MergeBA => Option.Some(PnState {
+            a: s.a.clone(),
+            b: broken_pn_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => pn_step(s, a),
+    }
+}
+
+priv fn broken_pn_check(s: PnState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.core.PnCounter = broken_pn_merge(s.a, s.b)
+    let ba: fibrine.core.PnCounter = broken_pn_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("pncounter", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_pn_merge(s.a, s.a) != s.a || broken_pn_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("pncounter", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_pn_merge(ab, s.a) != broken_pn_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("pncounter", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("pncounter", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<PnState, PnAct> for BrokenPnModel {
+    fn init(_m: Self, mut out: Vec<PnState>) {
+        out.push(PnState { a: fibrine.core.PnCounter.new(), b: fibrine.core.PnCounter.new(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: PnState, mut out: Vec<PnAct>) { broken_pn_choices(mut out) }
+    fn step(_m: Self, s: PnState, a: PnAct) -> Option<PnState> { broken_pn_step(s, a) }
+    fn check(_m: Self, s: PnState, mut broken: Vec<verify.FailureId>) { broken_pn_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LWW-map: left-biased merge keeps its own write for a key and ignores newer remote stamps.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_map_merge(a: fibrine.core.LwwMap<u8, u8>, b: fibrine.core.LwwMap<u8, u8>) -> fibrine.core.LwwMap<u8, u8> {
+    a.clone()
+}
+
+@derive(Copy)
+pub struct BrokenMapModel {}
+
+impl verify.Named<MapAct> for BrokenMapModel {
+    fn action_name(_m: Self, a: MapAct) -> str {
+        verify.Named.action_name(MapModel {}, a)
+    }
+}
+
+priv fn broken_map_choices(mut out: Vec<MapAct>) {
+    for key: u8 in 0..2u8 {
+        for time: u8 in 1..3u8 {
+            out.push(MapAct.PutA { key: key, time: time })
+            out.push(MapAct.PutB { key: key, time: time })
+        }
+    }
+    out.push(MapAct.MergeAB)
+    out.push(MapAct.MergeBA)
+}
+
+priv fn broken_map_step(s: MapState, a: MapAct) -> Option<MapState> {
+    match a {
+        MapAct.MergeAB => Option.Some(MapState {
+            a: broken_map_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        MapAct.MergeBA => Option.Some(MapState {
+            a: s.a.clone(),
+            b: broken_map_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => map_step(s, a),
+    }
+}
+
+priv fn broken_map_check(s: MapState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.core.LwwMap<u8, u8> = broken_map_merge(s.a, s.b)
+    let ba: fibrine.core.LwwMap<u8, u8> = broken_map_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("lwwmap", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_map_merge(s.a, s.a) != s.a || broken_map_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("lwwmap", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_map_merge(ab, s.a) != broken_map_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("lwwmap", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("lwwmap", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<MapState, MapAct> for BrokenMapModel {
+    fn init(_m: Self, mut out: Vec<MapState>) {
+        out.push(MapState { a: fibrine.core.LwwMap.new(), b: fibrine.core.LwwMap.new(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: MapState, mut out: Vec<MapAct>) { broken_map_choices(mut out) }
+    fn step(_m: Self, s: MapState, a: MapAct) -> Option<MapState> { broken_map_step(s, a) }
+    fn check(_m: Self, s: MapState, mut broken: Vec<verify.FailureId>) { broken_map_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// RGA text: merge concatenates both node lists in argument order instead of canonicalising.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_rga_merge(a: fibrine.text.Rga, b: fibrine.text.Rga) -> fibrine.text.Rga {
+    let chars: Vec<fibrine.text.RgaChar> = a.chars.clone()
+    for c in b.chars { chars.push(c) }
+    let tombs: Vec<fibrine.core.OpId> = a.tombstones.clone()
+    for t in b.tombstones {
+        if !tombs.contains(t) { tombs.push(t) }
+    }
+    tombs.sort()
+    fibrine.text.Rga { chars: chars, tombstones: tombs }
+}
+
+@derive(Copy)
+pub struct BrokenRgaModel {}
+
+impl verify.Named<TextAct> for BrokenRgaModel {
+    fn action_name(_m: Self, a: TextAct) -> str {
+        verify.Named.action_name(TextModel {}, a)
+    }
+}
+
+priv fn broken_rga_choices(mut out: Vec<TextAct>) {
+    for node: u8 in 0..4u8 {
+        out.push(TextAct.InsertA { node: node })
+        out.push(TextAct.InsertB { node: node })
+        out.push(TextAct.DeleteA { node: node })
+        out.push(TextAct.DeleteB { node: node })
+    }
+    out.push(TextAct.MergeAB)
+    out.push(TextAct.MergeBA)
+}
+
+priv fn broken_rga_step(s: TextState, a: TextAct) -> Option<TextState> {
+    match a {
+        TextAct.MergeAB => Option.Some(TextState {
+            a: broken_rga_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        TextAct.MergeBA => Option.Some(TextState {
+            a: s.a.clone(),
+            b: broken_rga_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => text_step(s, a),
+    }
+}
+
+priv fn broken_rga_check(s: TextState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.text.Rga = broken_rga_merge(s.a, s.b)
+    let ba: fibrine.text.Rga = broken_rga_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_rga_merge(s.a, s.a) != s.a || broken_rga_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_rga_merge(ab, s.a) != broken_rga_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<TextState, TextAct> for BrokenRgaModel {
+    fn init(_m: Self, mut out: Vec<TextState>) {
+        out.push(TextState { a: fibrine.text.Rga.new(), b: fibrine.text.Rga.new(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: TextState, mut out: Vec<TextAct>) { broken_rga_choices(mut out) }
+    fn step(_m: Self, s: TextState, a: TextAct) -> Option<TextState> { broken_rga_step(s, a) }
+    fn check(_m: Self, s: TextState, mut broken: Vec<verify.FailureId>) { broken_rga_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fugue text: merge concatenates both node lists in argument order instead of traversing the tree.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_fugue_merge(a: fibrine.text.Fugue, b: fibrine.text.Fugue) -> fibrine.text.Fugue {
+    let chars: Vec<fibrine.text.FugueChar> = a.chars.clone()
+    for c in b.chars { chars.push(c) }
+    let tombs: Vec<fibrine.core.OpId> = a.tombstones.clone()
+    for t in b.tombstones {
+        if !tombs.contains(t) { tombs.push(t) }
+    }
+    tombs.sort()
+    fibrine.text.Fugue { chars: chars, tombstones: tombs }
+}
+
+@derive(Copy)
+pub struct BrokenFugueModel {}
+
+impl verify.Named<FugueAct> for BrokenFugueModel {
+    fn action_name(_m: Self, a: FugueAct) -> str {
+        verify.Named.action_name(FugueModel {}, a)
+    }
+}
+
+priv fn broken_fugue_choices(mut out: Vec<FugueAct>) {
+    for node: u8 in 0..4u8 {
+        out.push(FugueAct.InsertA { node: node })
+        out.push(FugueAct.InsertB { node: node })
+        out.push(FugueAct.DeleteA { node: node })
+        out.push(FugueAct.DeleteB { node: node })
+    }
+    out.push(FugueAct.MergeAB)
+    out.push(FugueAct.MergeBA)
+}
+
+priv fn broken_fugue_step(s: FugueState, a: FugueAct) -> Option<FugueState> {
+    match a {
+        FugueAct.MergeAB => Option.Some(FugueState {
+            a: broken_fugue_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        FugueAct.MergeBA => Option.Some(FugueState {
+            a: s.a.clone(),
+            b: broken_fugue_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => fugue_step(s, a),
+    }
+}
+
+priv fn broken_fugue_check(s: FugueState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.text.Fugue = broken_fugue_merge(s.a, s.b)
+    let ba: fibrine.text.Fugue = broken_fugue_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_fugue_merge(s.a, s.a) != s.a || broken_fugue_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_fugue_merge(ab, s.a) != broken_fugue_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<FugueState, FugueAct> for BrokenFugueModel {
+    fn init(_m: Self, mut out: Vec<FugueState>) {
+        out.push(FugueState { a: fibrine.text.Fugue.new(), b: fibrine.text.Fugue.new(), a_got_b: true, b_got_a: true })
+    }
+    fn actions(_m: Self, _s: FugueState, mut out: Vec<FugueAct>) { broken_fugue_choices(mut out) }
+    fn step(_m: Self, s: FugueState, a: FugueAct) -> Option<FugueState> { broken_fugue_step(s, a) }
+    fn check(_m: Self, s: FugueState, mut broken: Vec<verify.FailureId>) { broken_fugue_check(s, mut broken) }
+}
