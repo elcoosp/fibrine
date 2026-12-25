@@ -1,0 +1,158 @@
+namespace fibrine.core
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+test "core fuzz: random local ops converge under random merge schedules" (seed: u64) {
+    let st: u64 = fz_next(seed + 17u64)
+    st = fz_next(st)
+    let nr: u64 = 2u64 + (st % 3u64)
+
+    let lwws: Vec<Lww<u64>> = []
+    let mvs: Vec<Mv<u64>> = []
+    let sets: Vec<OrSet<u64>> = []
+    let pns: Vec<PnCounter> = []
+    let maps: Vec<LwwMap<u64, u64>> = []
+    for _i in 0..nr {
+        lwws.push(Lww.new(0u64, Stamp.zero()))
+        mvs.push(Mv.new<u64>())
+        sets.push(OrSet.new<u64>())
+        pns.push(PnCounter.new())
+        maps.push(LwwMap.new<u64, u64>())
+    }
+
+    st = fz_next(st)
+    let steps: u64 = 30u64 + (st % 40u64)
+
+    for step in 0..steps {
+        st = fz_next(st)
+        let ri: u64 = st % nr
+        st = fz_next(st)
+        let kind: u64 = st % 7u64
+        let agent: u32 = (ri + 1u64).to_u32()
+        let stamp: Stamp = Stamp.new(step + 1u64, agent)
+
+        if kind == 0u64 {
+            st = fz_next(st)
+            let v: u64 = st % 100u64
+            lwws[ri] = Lww.merge(lwws[ri], Lww.new(v, stamp))
+        } else if kind == 1u64 {
+            st = fz_next(st)
+            let v: u64 = st % 100u64
+            let m: Mv<u64> = mvs[ri].clone()
+            Mv.assign(mut m, v, stamp)
+            mvs[ri] = m
+        } else if kind == 2u64 || kind == 3u64 {
+            st = fz_next(st)
+            let e: u64 = st % 9u64
+            let s: OrSet<u64> = sets[ri].clone()
+            if kind == 2u64 {
+                OrSet.add(mut s, e, Dot.new(agent, step + 1u64))
+            } else {
+                OrSet.remove(mut s, e)
+            }
+            sets[ri] = s
+        } else if kind == 4u64 || kind == 5u64 {
+            st = fz_next(st)
+            let n: u64 = 1u64 + (st % 5u64)
+            let c: PnCounter = pns[ri].clone()
+            if kind == 4u64 {
+                PnCounter.inc(mut c, agent, n)
+            } else {
+                PnCounter.dec(mut c, agent, n)
+            }
+            pns[ri] = c
+        } else {
+            st = fz_next(st)
+            let k: u64 = st % 7u64
+            st = fz_next(st)
+            let v: u64 = st % 100u64
+            let m: LwwMap<u64, u64> = maps[ri].clone()
+            LwwMap.put(mut m, k, v, stamp)
+            maps[ri] = m
+        }
+
+        // A random pairwise exchange: both directions get the merged state.
+        st = fz_next(st)
+        let a: u64 = st % nr
+        st = fz_next(st)
+        let b: u64 = st % nr
+        let la: Lww<u64> = lwws[a]
+        let lb: Lww<u64> = lwws[b]
+        assert Lww.merge(la, lb) == Lww.merge(lb, la)
+        assert Lww.merge(la, la) == la
+        lwws[a] = Lww.merge(la, lb)
+        lwws[b] = Lww.merge(lb, la)
+
+        let ma: Mv<u64> = mvs[a].clone()
+        let mb: Mv<u64> = mvs[b].clone()
+        assert Mv.merge(ma.clone(), mb.clone()) == Mv.merge(mb.clone(), ma.clone())
+        assert Mv.merge(ma.clone(), ma.clone()) == ma
+        mvs[a] = Mv.merge(ma.clone(), mb.clone())
+        mvs[b] = Mv.merge(mb, ma)
+
+        let sa: OrSet<u64> = sets[a].clone()
+        let sb: OrSet<u64> = sets[b].clone()
+        assert OrSet.merge(sa.clone(), sb.clone()) == OrSet.merge(sb.clone(), sa.clone())
+        assert OrSet.merge(sa.clone(), sa.clone()) == sa
+        sets[a] = OrSet.merge(sa.clone(), sb.clone())
+        sets[b] = OrSet.merge(sb, sa)
+
+        let pa: PnCounter = pns[a].clone()
+        let pb: PnCounter = pns[b].clone()
+        assert PnCounter.merge(pa, pb) == PnCounter.merge(pb, pa)
+        assert PnCounter.merge(pa, pa) == pa
+        pns[a] = PnCounter.merge(pa, pb)
+        pns[b] = PnCounter.merge(pb, pa)
+
+        let kma: LwwMap<u64, u64> = maps[a].clone()
+        let kmb: LwwMap<u64, u64> = maps[b].clone()
+        assert LwwMap.merge(kma.clone(), kmb.clone()) == LwwMap.merge(kmb.clone(), kma.clone())
+        assert LwwMap.merge(kma.clone(), kma.clone()) == kma
+        maps[a] = LwwMap.merge(kma.clone(), kmb.clone())
+        maps[b] = LwwMap.merge(kmb, kma)
+    }
+
+    // Gossip to quiescence: with join-semilattice merges every replica must hold the same state.
+    for _round in 0..nr {
+        for a in 0..nr {
+            for b in 0..nr {
+                let la: Lww<u64> = lwws[a]
+                let lb: Lww<u64> = lwws[b]
+                lwws[a] = Lww.merge(la, lb)
+                lwws[b] = Lww.merge(lb, la)
+
+                let ma: Mv<u64> = mvs[a].clone()
+                let mb: Mv<u64> = mvs[b].clone()
+                mvs[a] = Mv.merge(ma.clone(), mb.clone())
+                mvs[b] = Mv.merge(mb, ma)
+
+                let sa: OrSet<u64> = sets[a].clone()
+                let sb: OrSet<u64> = sets[b].clone()
+                sets[a] = OrSet.merge(sa.clone(), sb.clone())
+                sets[b] = OrSet.merge(sb, sa)
+
+                let pa: PnCounter = pns[a].clone()
+                let pb: PnCounter = pns[b].clone()
+                pns[a] = PnCounter.merge(pa, pb)
+                pns[b] = PnCounter.merge(pb, pa)
+
+                let kma: LwwMap<u64, u64> = maps[a].clone()
+                let kmb: LwwMap<u64, u64> = maps[b].clone()
+                maps[a] = LwwMap.merge(kma.clone(), kmb.clone())
+                maps[b] = LwwMap.merge(kmb, kma)
+            }
+        }
+    }
+
+    for i in 1..nr {
+        assert lwws[i] == lwws[0]
+        assert mvs[i] == mvs[0]
+        assert sets[i] == sets[0]
+        assert pns[i] == pns[0]
+        assert maps[i] == maps[0]
+    }
+}

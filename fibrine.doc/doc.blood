@@ -137,11 +137,11 @@ pub fn merge_value(a: Value, b: Value) -> Value {
     }
 }
 
-/// Whether a value is a container that merges instead of being overwritten.
-priv fn mergeable(v: Value) -> bool {
-    match v {
-        Value.Text { .. } => true,
-        Value.Map { .. } => true,
+/// Whether two values are containers of the same kind that merge instead of being overwritten.
+priv fn mergeable_pair(a: Value, b: Value) -> bool {
+    match (a, b) {
+        (Value.Text { .. }, Value.Text { .. }) => true,
+        (Value.Map { .. }, Value.Map { .. }) => true,
         _ => false,
     }
 }
@@ -160,7 +160,7 @@ pub fn DocMap.merge(a: DocMap, b: DocMap) -> DocMap {
         let eb: Option<Entry> = DocMap.lookup(b, k)
         match (ea, eb) {
             (Option.Some(x), Option.Some(y)) => {
-                if mergeable(x.value) && mergeable(y.value) {
+                if mergeable_pair(x.value, y.value) {
                     let top: fibrine.core.Stamp = if y.stamp > x.stamp { y.stamp } else { x.stamp }
                     let xv: Value = x.value.clone()
                     let yv: Value = y.value.clone()

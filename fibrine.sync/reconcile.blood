@@ -11,6 +11,7 @@ namespace fibrine.sync
 pub struct AgentTree {
     pub agent: u32
     pub size: u64
+    pub seqs: Vec<u64>
     pub leaves: Vec<merkle.Digest>
     pub root: merkle.Digest
 }
@@ -40,12 +41,14 @@ pub fn MerkleIndex.from_log(log: OpLog) -> MerkleIndex {
     let agents: Vec<u32> = OpLog.agents(log)
     for agent in agents {
         let ops: Vec<OpRecord> = OpLog.agent_ops(log, agent)
+        let seqs: Vec<u64> = []
         let leaves: Vec<merkle.Digest> = []
         for r in ops {
+            seqs.push(r.id.seq)
             leaves.push(merkle.HashAlg.hash_leaf(.Blake3, r.payload))
         }
         let root: merkle.Digest = merkle.root_from_leaf_hashes(.Blake3, leaves)
-        trees.push(AgentTree { agent: agent, size: leaves.len(), leaves: leaves, root: root })
+        trees.push(AgentTree { agent: agent, size: leaves.len(), seqs: seqs, leaves: leaves, root: root })
     }
     MerkleIndex { trees: trees }
 }
@@ -58,6 +61,7 @@ pub fn MerkleIndex.tree(index: MerkleIndex, agent: u32) -> AgentTree {
     AgentTree {
         agent: agent,
         size: 0u64,
+        seqs: Vec.new<u64>(),
         leaves: Vec.new<merkle.Digest>(),
         root: merkle.root_from_leaf_hashes(.Blake3, Vec.new<merkle.Digest>()),
     }
@@ -93,13 +97,50 @@ priv fn bisect(local: AgentTree, remote: AgentTree, from: u64, to: u64, mut out:
     bisect(local, remote, mid, to, mut out)
 }
 
+/// Whether a tree's leaves are exactly the dense sequence `1..=size`, which is what the range
+/// bisection indexes by position.
+priv fn dense_tree(t: AgentTree) -> bool {
+    for i in 0..t.seqs.len() {
+        if t.seqs[i] != i + 1u64 { return false }
+    }
+    true
+}
+
+/// The leaf hash stored for `seq` (the tree may have holes when a peer received a partial range).
+priv fn leaf_at(t: AgentTree, seq: u64) -> Option<merkle.Digest> {
+    for i in 0..t.seqs.len() {
+        if t.seqs[i] == seq { return Option.Some(t.leaves[i]) }
+    }
+    Option.None
+}
+
+/// Compare leaf by leaf by sequence number. Used when either side has holes: position-based
+/// bisection is only valid when leaf `i` is sequence `i + 1` on both sides.
+priv fn reconcile_sparse(local: AgentTree, remote: AgentTree, mut out: Vec<OpRange>) {
+    for i in 0..local.seqs.len() {
+        let seq: u64 = local.seqs[i]
+        match leaf_at(remote, seq) {
+            Option.Some(h) => {
+                if h != local.leaves[i] {
+                    out.push(OpRange { agent: local.agent, from: seq, to: seq + 1u64 })
+                }
+            },
+            Option.None => out.push(OpRange { agent: local.agent, from: seq, to: seq + 1u64 }),
+        }
+    }
+}
+
 /// Every range of `local` that `remote` lacks, found by comparing roots and bisecting.
 pub fn reconcile(local: MerkleIndex, remote: MerkleIndex) -> Vec<OpRange> {
     let out: Vec<OpRange> = []
     for t in local.trees {
         let r: AgentTree = MerkleIndex.tree(remote, t.agent)
         if AgentTree.same_root(t, r) { continue }
-        bisect(t, r, 0u64, t.size, mut out)
+        if !dense_tree(t) || !dense_tree(r) {
+            reconcile_sparse(t, r, mut out)
+        } else {
+            bisect(t, r, 0u64, t.size, mut out)
+        }
     }
     out
 }

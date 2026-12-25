@@ -1,0 +1,146 @@
+namespace fibrine.undo
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+@derive(Copy, Eq)
+priv struct FzFlag {
+    id: fibrine.core.OpId
+    live: bool
+}
+
+priv fn fz_set(mut flags: Vec<FzFlag>, id: fibrine.core.OpId, live: bool) {
+    for i in 0..flags.len() {
+        if flags[i].id == id {
+            flags[i].live = live
+            return
+        }
+    }
+    flags.push(FzFlag { id: id, live: live })
+}
+
+priv fn fz_live(flags: [FzFlag], id: fibrine.core.OpId) -> bool {
+    for f in flags {
+        if f.id == id { return f.live }
+    }
+    false
+}
+
+/// Text reconstructed from the replica's canonical order and the oracle's visibility flags.
+priv fn fz_expected_text(r: fibrine.text.TextReplica, flags: [FzFlag]) -> str {
+    let bytes: Vec<u8> = []
+    for c in r.rga.chars {
+        if fz_live(flags, c.id) {
+            bytes.push(c.ch.to_u8())
+        }
+    }
+    std.text.from_utf8(bytes) ?? ""
+}
+
+priv fn fz_pop(mut xs: Vec<UndoGroup>) -> Option<UndoGroup> {
+    try { Option.Some(xs.pop()?) } catch { std.NotFound { .. } => Option.None }
+}
+
+priv fn fz_text(salt: u64) -> str {
+    let units: Vec<str> = ["a", "b", "c", "d", "e", "f"]
+    let parts: Vec<str> = []
+    let cur: Vec<u64> = [fz_next(salt + 9u64)]
+    let n: u64 = 1u64 + (cur[0] % 4u64)
+    for _j in 0..n {
+        cur[0] = fz_next(cur[0])
+        parts.push(units[cur[0] % units.len()].clone())
+    }
+    std.text.join(parts, "")
+}
+
+test "undo fuzz: random edits, undos and redos keep text and stacks consistent" (seed: u64) {
+    let st: Vec<u64> = [fz_next(seed + 53u64)]
+    let rep: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let flags: Vec<FzFlag> = []
+    let my_undo: Vec<UndoGroup> = []
+    let my_redo: Vec<UndoGroup> = []
+
+    st[0] = fz_next(st[0])
+    let steps: u64 = 40u64 + (st[0] % 40u64)
+
+    for _step in 0..steps {
+        st[0] = fz_next(st[0])
+        let kind: u64 = st[0] % 5u64
+        if kind <= 1u64 {
+            st[0] = fz_next(st[0])
+            let len: u64 = fibrine.text.TextReplica.len(rep)
+            let at: u64 = st[0] % (len + 3u64)
+            let g: UndoGroup = if kind == 0u64 {
+                let ops: Vec<fibrine.text.TextOp> =
+                    fibrine.text.TextReplica.insert(mut rep, at, fz_text(st[0]))
+                let ids: Vec<fibrine.core.OpId> = []
+                for op in ops {
+                    match op {
+                        fibrine.text.TextOp.Insert { id, .. } => {
+                            ids.push(id)
+                            fz_set(mut flags, id, true)
+                        },
+                        _ => (),
+                    }
+                }
+                UndoGroup { inserts: ids, deletes: Vec.new<fibrine.core.OpId>() }
+            } else {
+                st[0] = fz_next(st[0])
+                let count: u64 = st[0] % 4u64
+                let ops: Vec<fibrine.text.TextOp> =
+                    fibrine.text.TextReplica.delete(mut rep, at, count)
+                let ids: Vec<fibrine.core.OpId> = []
+                for op in ops {
+                    match op {
+                        fibrine.text.TextOp.Delete { target } => {
+                            ids.push(target)
+                            fz_set(mut flags, target, false)
+                        },
+                        _ => (),
+                    }
+                }
+                UndoGroup { inserts: Vec.new<fibrine.core.OpId>(), deletes: ids }
+            }
+            UndoStack.record(mut s, g)
+            my_undo.push(g)
+            my_redo.clear()
+        } else if kind == 2u64 {
+            let _touched: Vec<fibrine.core.OpId> = UndoStack.undo(mut s, mut rep)
+            let popped: Option<UndoGroup> = fz_pop(mut my_undo)
+            match popped {
+                Option.Some(g) => {
+                    for id in g.inserts { fz_set(mut flags, id, false) }
+                    for id in g.deletes { fz_set(mut flags, id, true) }
+                    my_redo.push(g)
+                },
+                Option.None => (),
+            }
+        } else if kind == 3u64 {
+            let _touched: Vec<fibrine.core.OpId> = UndoStack.redo(mut s, mut rep)
+            let popped: Option<UndoGroup> = fz_pop(mut my_redo)
+            match popped {
+                Option.Some(g) => {
+                    for id in g.inserts { fz_set(mut flags, id, true) }
+                    for id in g.deletes { fz_set(mut flags, id, false) }
+                    my_undo.push(g)
+                },
+                Option.None => (),
+            }
+        } else {
+            // A no-op step exercises quiescent invariants.
+            let _ = UndoStack.can_undo(s)
+            let _ = UndoStack.can_redo(s)
+        }
+
+        assert s.undo_groups == my_undo
+        assert s.redo_groups == my_redo
+        assert UndoStack.can_undo(s) == (my_undo.len() > 0u64)
+        assert UndoStack.can_redo(s) == (my_redo.len() > 0u64)
+        assert fibrine.text.TextReplica.text(rep) == fz_expected_text(rep, flags)
+        assert fibrine.text.TextReplica.len(rep) == fz_expected_text(rep, flags).len()
+    }
+}

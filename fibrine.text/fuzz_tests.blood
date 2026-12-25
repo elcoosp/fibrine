@@ -1,0 +1,131 @@
+namespace fibrine.text
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// In-place Fisher-Yates shuffle driven by `salt`.
+priv fn fz_shuffle_ops(mut xs: Vec<TextOp>, salt: u64) {
+    let n: u64 = xs.len()
+    let st: u64 = fz_next(salt + 1u64)
+    let state: Vec<u64> = [st]
+    for i in 0..n {
+        state[0] = fz_next(state[0])
+        let j: u64 = i + (state[0] % (n - i))
+        xs.swap(i, j)
+    }
+}
+
+/// A random string of 1..4 characters, including multi-byte scalars.
+priv fn fz_text(st: u64) -> str {
+    let units: Vec<str> = ["a", "b", "c", "é", "→", "😀", "中", "z"]
+    let parts: Vec<str> = []
+    let s: u64 = fz_next(st + 3u64)
+    let n: u64 = 1u64 + (s % 4u64)
+    let cur: Vec<u64> = [s]
+    for _j in 0..n {
+        cur[0] = fz_next(cur[0])
+        let k: u64 = cur[0] % units.len()
+        parts.push(units[k].clone())
+    }
+    std.text.join(parts, "")
+}
+
+test "text fuzz: random edits under shuffled, duplicated and dropped delivery converge" (seed: u64) {
+    let st: u64 = fz_next(seed + 29u64)
+    st = fz_next(st)
+    let nr: u64 = 2u64 + (st % 3u64)
+
+    let reps: Vec<TextReplica> = []
+    for i in 0..nr {
+        reps.push(TextReplica.new((i + 1u64).to_u32()))
+    }
+
+    let all_ops: Vec<TextOp> = []
+    st = fz_next(st)
+    let steps: u64 = 10u64 + (st % 18u64)
+
+    for step in 0..steps {
+        st = fz_next(st)
+        let ri: u64 = st % nr
+        let rep: TextReplica = reps[ri].clone()
+        st = fz_next(st)
+        let len: u64 = TextReplica.len(rep)
+        let kind: u64 = st % 5u64
+        if kind < 3u64 {
+            st = fz_next(st)
+            let at: u64 = st % (len + 4u64)
+            let txt: str = fz_text(st)
+            let ops: Vec<TextOp> = TextReplica.insert(mut rep, at, txt)
+            for o in ops { all_ops.push(o) }
+        } else {
+            st = fz_next(st)
+            let at: u64 = st % (len + 5u64)
+            st = fz_next(st)
+            let count: u64 = st % 4u64
+            let ops: Vec<TextOp> = TextReplica.delete(mut rep, at, count)
+            for o in ops { all_ops.push(o) }
+        }
+        reps[ri] = rep
+
+        // Random partial delivery: picks a subset, duplicates some, shuffles the batch.
+        if all_ops.len() > 0u64 {
+            st = fz_next(st)
+            let target: u64 = st % nr
+            let batch: Vec<TextOp> = []
+            for op in all_ops {
+                st = fz_next(st)
+                if st % 2u64 == 0u64 { batch.push(op) }
+                if st % 5u64 == 0u64 { batch.push(op) }
+            }
+            if batch.len() > 0u64 {
+                fz_shuffle_ops(mut batch, st + step)
+                let dst: TextReplica = reps[target].clone()
+                TextReplica.apply(mut dst, batch)
+                reps[target] = dst
+            }
+        }
+    }
+
+    // Deliver everything (shuffled and duplicated) to every replica.
+    for i in 0..nr {
+        let batch: Vec<TextOp> = []
+        for op in all_ops {
+            batch.push(op)
+            if op is TextOp.Insert { batch.push(op) }
+        }
+        fz_shuffle_ops(mut batch, seed + i + 101u64)
+        let dst: TextReplica = reps[i].clone()
+        TextReplica.apply(mut dst, batch)
+        reps[i] = dst
+    }
+
+    // State merge every pair in both directions so all replicas hold the same node set.
+    for _round in 0..nr {
+        for i in 0..nr {
+            for j in 0..nr {
+                let ri: Rga = reps[i].rga.clone()
+                let rj: Rga = reps[j].rga.clone()
+                reps[i].rga = Rga.merge(ri, rj)
+                reps[j].rga = Rga.merge(rj, ri)
+            }
+        }
+    }
+
+    for i in 1..nr {
+        assert reps[i].rga == reps[0].rga
+        assert TextReplica.text(reps[i]) == TextReplica.text(reps[0])
+        assert TextReplica.len(reps[i]) == TextReplica.len(reps[0])
+    }
+
+    // Applying the same batch twice is idempotent.
+    let checker: TextReplica = TextReplica.new(99u32)
+    TextReplica.apply(mut checker, all_ops)
+    let snap: Rga = checker.rga.clone()
+    let txt: str = TextReplica.text(checker)
+    TextReplica.apply(mut checker, all_ops)
+    assert checker.rga == snap
+    assert TextReplica.text(checker) == txt
+}

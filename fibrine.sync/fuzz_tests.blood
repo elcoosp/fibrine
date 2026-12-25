@@ -1,0 +1,200 @@
+namespace fibrine.sync
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn fz_canonical(log: OpLog) -> bool {
+    for i in 0..log.ops.len() {
+        if i > 0u64 && !(log.ops[i - 1u64].id < log.ops[i].id) { return false }
+    }
+    true
+}
+
+priv fn fz_records_equal(a: [OpRecord], b: [OpRecord]) -> bool {
+    if a.len() != b.len() { return false }
+    for r in a {
+        let hit: bool = false
+        for x in b {
+            if x.id == r.id && x.payload == r.payload { hit = true }
+        }
+        if !hit { return false }
+    }
+    true
+}
+
+priv fn fz_has_op(log: OpLog, r: OpRecord) -> bool {
+    for x in log.ops {
+        if x.id == r.id && x.payload == r.payload { return true }
+    }
+    false
+}
+
+/// The exact set difference `local \ remote`, built without reconciliation.
+priv fn fz_difference(local: OpLog, remote: OpLog) -> Vec<OpRecord> {
+    let out: Vec<OpRecord> = []
+    for r in local.ops {
+        if !fz_has_op(remote, r) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// A universe of contiguous per-agent operation sequences.
+priv fn fz_universe(salt: u64) -> Vec<OpRecord> {
+    let out: Vec<OpRecord> = []
+    let st: Vec<u64> = [fz_next(salt + 7u64)]
+    st[0] = fz_next(st[0])
+    let agents: u64 = 1u64 + (st[0] % 3u64)
+    for a in 1..=agents {
+        st[0] = fz_next(st[0])
+        let n: u64 = 1u64 + (st[0] % 6u64)
+        for s in 1..=n {
+            let id: fibrine.core.OpId = fibrine.core.OpId.new(a.to_u32(), s, s)
+            let payload: Vec<u8> = std.bytes.of_str("op-${salt}-${a}-${s}")
+            out.push(OpRecord { id: id, payload: payload })
+        }
+    }
+    out
+}
+
+/// A random subset (possibly with holes) of the universe.
+priv fn fz_subset(univ: [OpRecord], salt: u64) -> OpLog {
+    let log: OpLog = OpLog.new()
+    let st: Vec<u64> = [fz_next(salt + 13u64)]
+    for r in univ {
+        st[0] = fz_next(st[0])
+        if st[0] % 3u64 != 0u64 {
+            OpLog.append(mut log, r.id, r.payload.clone())
+        }
+    }
+    log
+}
+
+test "sync fuzz: missing_ops is exactly the set difference" (seed: u64) {
+    let univ: Vec<OpRecord> = fz_universe(seed + 101u64)
+    let st: Vec<u64> = [fz_next(seed + 211u64)]
+    for round in 0..12 {
+        st[0] = fz_next(st[0])
+        let a: OpLog = fz_subset(univ, st[0] + round)
+        st[0] = fz_next(st[0])
+        let b: OpLog = fz_subset(univ, st[0] + round)
+
+        let want_ab: Vec<OpRecord> = fz_difference(a, b)
+        let got_ab: Vec<OpRecord> = missing_ops(a, b)
+        assert fz_records_equal(got_ab, want_ab)
+        assert fz_reconciled_exact(a, b, want_ab)
+
+        let want_ba: Vec<OpRecord> = fz_difference(b, a)
+        let got_ba: Vec<OpRecord> = missing_ops(b, a)
+        assert fz_records_equal(got_ba, want_ba)
+
+        // Absorbing exactly the missing set leaves the peer holding the union.
+        let mut_b: OpLog = b.clone()
+        absorb(mut mut_b, SyncMessage { from_state: OpLog.state_vector(a), ops: got_ab })
+        assert mut_b == OpLog.merge(a, b)
+        assert missing_ops(a, mut_b).len() == 0u64
+        let want_back: Vec<OpRecord> = fz_difference(mut_b, a)
+        assert fz_records_equal(missing_ops(mut_b, a), want_back)
+    }
+}
+
+/// `missing_ops` must agree with the plan ranges too.
+priv fn fz_reconciled_exact(a: OpLog, b: OpLog, want: [OpRecord]) -> bool {
+    let plan: Vec<OpRange> = reconcile(MerkleIndex.from_log(a), MerkleIndex.from_log(b))
+    let got: Vec<OpRecord> = take_ranges(a, plan)
+    if !fz_records_equal(got, want) { return false }
+    // Every planned range is non-empty and lies inside agent bounds.
+    for range in plan {
+        if range.from >= range.to { return false }
+    }
+    true
+}
+
+test "sync fuzz: partial, duplicated and dropped delivery then sync_round converges" (seed: u64) {
+    let univ: Vec<OpRecord> = fz_universe(seed + 307u64)
+    let st: Vec<u64> = [fz_next(seed + 409u64)]
+    st[0] = fz_next(st[0])
+    let np: u64 = 2u64 + (st[0] % 3u64)
+
+    let peers: Vec<OpLog> = []
+    let expected: OpLog = OpLog.new()
+    for i in 0..np {
+        st[0] = fz_next(st[0])
+        let log: OpLog = fz_subset(univ, st[0] + i)
+        for r in log.ops {
+            OpLog.append(mut expected, r.id, r.payload.clone())
+        }
+        peers.push(log)
+    }
+
+    st[0] = fz_next(st[0])
+    let rounds: u64 = 10u64 + (st[0] % 12u64)
+    for round in 0..rounds {
+        st[0] = fz_next(st[0])
+        let s: u64 = st[0] % np
+        st[0] = fz_next(st[0])
+        let t: u64 = (s + 1u64 + (st[0] % (np - 1u64))) % np
+        let sender: OpLog = peers[s].clone()
+        let receiver: OpLog = peers[t].clone()
+        let msg: SyncMessage = pull(sender, MerkleIndex.from_log(receiver))
+        let partial: Vec<OpRecord> = []
+        for r in msg.ops {
+            st[0] = fz_next(st[0])
+            if st[0] % 2u64 == 0u64 { partial.push(r.clone()) }
+            st[0] = fz_next(st[0])
+            if st[0] % 5u64 == 0u64 { partial.push(r.clone()) }
+        }
+        let partial_msg: SyncMessage = SyncMessage { from_state: msg.from_state.clone(), ops: partial }
+        absorb(mut receiver, partial_msg)
+        let once: OpLog = receiver.clone()
+        absorb(mut receiver, partial_msg)
+        assert receiver == once
+        assert fz_canonical(receiver)
+        peers[t] = receiver
+    }
+
+    // Full anti-entropy rounds over every pair.
+    for _round in 0..np {
+        for i in 0..np {
+            for j in 0..np {
+                if i < j {
+                    let a: OpLog = peers[i].clone()
+                    let b: OpLog = peers[j].clone()
+                    let _sent: Vec<u64> = sync_round(mut a, mut b)
+                    peers[i] = a
+                    peers[j] = b
+                }
+            }
+        }
+    }
+
+    for i in 0..np {
+        assert peers[i] == expected
+        assert fz_canonical(peers[i])
+        for r in peers[i].ops {
+            assert fz_has_op(expected, r)
+        }
+    }
+    for i in 0..np {
+        for j in 0..np {
+            assert missing_ops(peers[i], peers[j]).len() == 0u64
+        }
+    }
+}
+
+test "sync fuzz regression: sparse logs reconcile the exact difference" {
+    let a: OpLog = OpLog.new()
+    OpLog.append(mut a, fibrine.core.OpId.new(1u32, 1u64, 1u64), std.bytes.of_str("one"))
+    OpLog.append(mut a, fibrine.core.OpId.new(1u32, 3u64, 3u64), std.bytes.of_str("three"))
+    let b: OpLog = OpLog.new()
+    OpLog.append(mut b, fibrine.core.OpId.new(1u32, 1u64, 1u64), std.bytes.of_str("one"))
+    OpLog.append(mut b, fibrine.core.OpId.new(1u32, 2u64, 2u64), std.bytes.of_str("two"))
+    let miss: Vec<OpRecord> = missing_ops(a, b)
+    assert miss.len() == 1u64
+    assert miss[0].id.seq == 3u64
+    let back: Vec<OpRecord> = missing_ops(b, a)
+    assert back.len() == 1u64
+    assert back[0].id.seq == 2u64
+}
