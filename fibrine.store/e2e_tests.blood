@@ -1,0 +1,16 @@
+/// fibrine.store — end-to-end: a log round-trips through the columnar encoding and its operations
+/// replay onto a fresh replica.
+namespace fibrine.store
+
+test "e2e: a store round-trip keeps the log byte-identical and the replicas converged" {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "fibrine")
+    fibrine.sync.log_ops(mut log, ops)
+    let bytes: Vec<u8> = fibrine.store.encode_log(log)
+    let back: fibrine.sync.OpLog = try { fibrine.store.decode_log(bytes)? } catch { _ => fibrine.sync.OpLog.new() }
+    assert back == log
+    let b: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    fibrine.sync.replay(mut b, back)
+    assert fibrine.text.FugueReplica.text(b) == fibrine.text.FugueReplica.text(a)
+}
