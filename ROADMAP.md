@@ -1,0 +1,135 @@
+---
+version: "1.0.0"
+project: "fibrine"
+language: "blood"
+license: "MIT OR Apache-2.0"
+repo: "elcoosp/fibrine"
+total_agent_days: 32
+waves:
+  - id: "W0"
+    days: 2
+    title: "skeleton, ratchet, ledger"
+    depends_on: []
+    gate: "check/lint/test green; op encoding VM == native"
+    status: "done"
+  - id: "W1"
+    days: 4
+    title: "fibrine.core"
+    depends_on: ["W0"]
+    gate: "convergence verify.Proved (commutative, idempotent, associative)"
+    status: "done"
+  - id: "W2"
+    days: 5
+    title: "fibrine.text"
+    depends_on: ["W1"]
+    gate: "RGA convergence Proof.Proved; sequence tests"
+    status: "partial"
+  - id: "W3"
+    days: 4
+    title: "fibrine.doc + richtext"
+    depends_on: ["W2"]
+    gate: "doc merge commutes; nested merge converges"
+    status: "partial"
+  - id: "W4"
+    days: 4
+    title: "fibrine.sync (state vector + Merkle reconciliation)"
+    depends_on: ["W1"]
+    gate: "sync converges under loss/dup/reorder; minimal byte transfer"
+    status: "done"
+  - id: "W5"
+    days: 3
+    title: "fibrine.undo"
+    depends_on: ["W2", "W3"]
+    gate: "local-aware undo/redo round-trip"
+    status: "done"
+  - id: "W6"
+    days: 4
+    title: "fibrine.store + wasm"
+    depends_on: ["W2", "W3", "W4", "W5"]
+    gate: "encode/decode canonical byte-identity; wasm build"
+    status: "partial"
+  - id: "W7"
+    days: 4
+    title: "proofs, differential, chaos, bench"
+    depends_on: ["W6"]
+    gate: "Proof.Proved on every model; CLAIMS.md filled"
+    status: "partial"
+  - id: "W8"
+    days: 2
+    title: "perf, docs, distribution"
+    depends_on: ["W7"]
+    gate: "README compiles; blood-resource.json; badge"
+    status: "partial"
+---
+
+# fibrine — roadmap v1.0.0
+
+## Waves
+
+### W0 — skeleton, ratchet, ledger (2 j) — **done**
+
+- Workspace, package per layer, `AGENTS.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `STATUS.md`,
+  `CLAIMS.md`, CI (`blood check`, `blood lint`, `blood test`), `blood-resource.json`.
+- **G0**: `blood check` / `blood lint` / `blood test` green.
+
+### W1 — `fibrine.core` (4 j) — **done**
+
+- `Lww`, `Mv`, `OrSet` (add-wins), `PnCounter`, `LwwMap`, `Lamport` / `OpId` / `Stamp`.
+- **G1**: `Proof.Proved` for every core CRDT (commutativity, idempotence, associativity,
+  convergence). See `fibrine.verify/core_models.blood`.
+
+### W2 — `fibrine.text` (5 j) — **partial**
+
+- Done: RGA sequence (`Rga`, `TextReplica`, `TextOp`), stable positions, tombstones, canonical
+  order independent of arrival order, `Proof.Proved` convergence on the 4-node model.
+- Remaining: Fugue-optimal ordering (maximal non-interleaving, Weidner et al. 2023) layered over
+  the same node model; rope/b-tree storage for O(log n) edits; non-interleaving property test.
+- **G2**: RGA `Proof.Proved` (reached); Fugue property tape (open).
+
+### W3 — `fibrine.doc` + `fibrine.richtext` (4 j) — **partial**
+
+- Done: `DocMap` with LWW scalars, recursive nested maps, collaborative text values, commutative
+  merge, canonical key order.
+- Remaining: `fibrine.richtext` — Peritext marks (bold/link/comment) annotated on ranges with
+  expand behaviour; per-value stamps for cross-type scalar conflicts.
+
+### W4 — `fibrine.sync` (4 j) — **done**
+
+- State vector, op log, per-agent Merkle index over `pkg/merkle` (BLAKE3, RFC 6962 shape),
+  range reconciliation by bisection, `pull`/`absorb`/`sync_round`.
+- **G4**: convergence after dropped/duplicated/reordered deliveries; a one-op divergence transfers
+  one leaf of a 200-op log.
+
+### W5 — `fibrine.undo` (3 j) — **done**
+
+- Local-aware undo/redo over text edits (insert tombstoned, delete restored).
+- Remaining: snapshot/time travel over the op log.
+
+### W6 — `fibrine.store` + wasm (4 j) — **partial**
+
+- Done: columnar SoA op-log encoding, canonical round-trip, BLAKE3 content address, strict decode.
+- Remaining: `pkg/kv` persistence driver, incremental load, `fibrine.wasm` browser collaborative
+  document (budget on wasm size).
+
+### W7 — proofs, differential, chaos, bench (4 j) — **partial**
+
+- Done: six `Proof.Proved` convergence models (`LWW`, `MV`, `OR-Set`, `PN-counter`, `LWW-map`,
+  `RGA text`); sync chaos test (drop/dup/reorder).
+- Remaining: linearizability proof of the sync protocol via `verify.Spec.linearizable`;
+  differential runs against Yjs / Automerge / Loro; `std.sim.SimNet` transport chaos;
+  `verify.breaks` mutation gate on each model; `bench/ledger.jsonl` + `slo.toml`.
+
+### W8 — perf, docs, distribution (2 j) — **partial**
+
+- Done: `README.md` 5-line example, `ARCHITECTURE.md`, `ROADMAP.md`, `CLAIMS.md`,
+  `blood-resource.json`, MIT OR Apache-2.0, CI.
+- Remaining: bench numbers published, `awesome-blood` PR, HOL badge, WASM demo.
+
+## DAG
+
+```
+W0 → W1 → { W2, W3 } ; W1 → W4 ; { W2, W3 } → W5 ; all → W6 → W7 → W8
+```
+
+The convergence proof (`pkg/verify`) is a **hard gate from W1 on**: no layer merges without its
+model reporting `Proof.Proved`.

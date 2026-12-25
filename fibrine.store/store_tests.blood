@@ -1,0 +1,38 @@
+namespace fibrine.store
+
+priv fn mk(agent: u32, seq: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(agent, seq, seq), std.bytes.of_str("payload-${agent}-${seq}"))
+    log
+}
+
+test "store: encode/decode round-trips and the encoding is canonical" {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.merge(mk(1u32, 1u64), mk(2u32, 1u64))
+    let bytes: Vec<u8> = encode_log(log)
+    let back: fibrine.sync.OpLog = decode_log(bytes)?
+    assert back == log
+    assert encode_log(back) == bytes
+}
+
+test "store: decoding rejects a truncated buffer" {
+    let log: fibrine.sync.OpLog = mk(1u32, 1u64)
+    let bytes: Vec<u8> = encode_log(log)
+    let cut: Vec<u8> = bytes.slice(0u64, 10u64)
+    let got: str = try {
+        let _ = decode_log(cut)?
+        "ok"
+    } catch {
+        StoreError.Truncated => "truncated",
+        StoreError.BadMagic => "magic",
+        StoreError.BadVersion(_) => "version",
+        StoreError.TrailingBytes => "trailing",
+    }
+    assert got == "truncated"
+}
+
+test "store: content address is stable and sensitive to the payload" {
+    let a: fibrine.sync.OpLog = mk(1u32, 1u64)
+    let b: fibrine.sync.OpLog = mk(1u32, 2u64)
+    assert log_digest(a) == log_digest(a)
+    assert log_digest(a) != log_digest(b)
+}

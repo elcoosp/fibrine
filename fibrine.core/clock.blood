@@ -1,0 +1,62 @@
+/// fibrine.core — logical clocks and operation identity.
+///
+/// Every operation in fibrine carries an [[OpId]]: the replica that made it, its Lamport time, and
+/// that replica's local sequence number. The triple is globally unique and totally ordered, which
+/// is what makes every merge below a pure function of its inputs.
+namespace fibrine.core
+
+/// Globally unique identity of one operation.
+///
+/// Ordered by `(time, agent, seq)`: Lamport causality first, then a stable tiebreak between
+/// concurrent operations.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct OpId {
+    pub agent: u32
+    pub time: u64
+    pub seq: u64
+}
+
+/// A fresh operation id for `agent` at Lamport time `time`.
+pub fn OpId.new(agent: u32, time: u64, seq: u64) -> OpId {
+    OpId { agent: agent, time: time, seq: seq }
+}
+
+/// One replica's Lamport clock.
+@derive(Copy, Eq, Ord, Hash, Show, Default)
+pub struct Lamport {
+    pub time: u64
+}
+
+/// A clock at zero.
+pub fn Lamport.new() -> Lamport {
+    Lamport { time: 0u64 }
+}
+
+/// Advance for a local operation and return the new time.
+pub fn Lamport.tick(mut c: Lamport) -> Lamport {
+    c.time += 1
+    c
+}
+
+/// Observe a remote time (`max(local, remote) + 1`).
+pub fn Lamport.observe(mut c: Lamport, remote: u64) -> Lamport {
+    let high: u64 = if remote > c.time { remote } else { c.time }
+    Lamport { time: high + 1u64 }
+}
+
+/// A timestamp used by the last-writer-wins structures: Lamport time plus the replica that wrote.
+@derive(Copy, Eq, Ord, Hash, Show, Default)
+pub struct Stamp {
+    pub time: u64
+    pub agent: u32
+}
+
+/// The zero stamp, smaller than every real write.
+pub fn Stamp.zero() -> Stamp {
+    Stamp { time: 0u64, agent: 0u32 }
+}
+
+/// A stamp for `agent` at Lamport time `time`.
+pub fn Stamp.new(time: u64, agent: u32) -> Stamp {
+    Stamp { time: time, agent: agent }
+}

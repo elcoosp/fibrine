@@ -1,0 +1,11 @@
+/// fibrine.store — columnar op-log encoding: structure-of-arrays columns (agent, time, seq,
+/// payload) in one canonical byte layout, content-addressed by BLAKE3.
+Package {
+    name: "fibrine.store"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.sync" }
+    ]
+}

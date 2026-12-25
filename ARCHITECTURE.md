@@ -1,0 +1,156 @@
+---
+title: "fibrine — architecture"
+version: "1.0.0"
+status: "active"
+license: "MIT OR Apache-2.0"
+language: "blood"
+toolchain: "0.0.23"
+---
+
+# fibrine — architecture
+
+**fibrine** is the reference CRDT library for Blood: pure state-based replicated data types whose
+merge laws are **machine-checked in-language** with `pkg/verify`, whose synchronization uses Merkle
+range reconciliation over `pkg/merkle`, and which carries no garbage collector, no `unsafe`, and no
+FFI.
+
+The name is the French for *fibrin*: the protein that polymerises into the mesh of a clot. Each
+layer below is a filament; the proofs are the cross-links that make the mesh hold.
+
+## 1. Thesis
+
+> A CRDT is a join-semilattice. If `merge` is commutative, idempotent and associative, and every
+> local operation is a monotone inflation, then any two replicas that have exchanged the same
+> operations hold the same state — regardless of order, duplication, loss and partition.
+
+fibrine does not ask you to trust that argument on paper. Every core type ships with a
+`verify.Model` whose state is **two replicas plus delivery flags**, whose actions are local
+operations and merges, and whose invariant is the theorem itself:
+
+| Invariant | Statement |
+|---|---|
+| commutativity | `merge(a, b) == merge(b, a)` |
+| idempotence | `merge(a, a) == a` |
+| associativity | `merge(merge(a, b), a) == merge(a, merge(b, a))` |
+| convergence | `a_got_b && b_got_a  =>  a == b` |
+
+`verify.Spec.explore` walks the whole reachable state space breadth-first. A `Violated` verdict
+comes with the shortest witness trace; a `Proved` verdict means every state and every edge was
+checked (the test fails on `Bounded`/`Unknown`, so a bounded walk is never reported as a proof).
+
+The proof is not ceremony: during W1/W2 it caught **three real defects** (a tombstoned pair left in
+the live set, a merge that did not sort its output, and an RGA integration whose order depended on
+arrival order) before any of them reached a test.
+
+## 2. Layers
+
+```
+fibrine.core      LWW-register, MV-register, add-wins OR-Set, PN-counter, LWW-map, Lamport clocks
+fibrine.text      RGA sequence: per-character nodes, stable positions, tombstones, state merge
+fibrine.doc       collaborative document: LWW scalars, recursive nested maps, collaborative text
+fibrine.sync      state vector, Merkle range reconciliation (pkg/merkle), sync protocol
+fibrine.undo      local-aware undo/redo over text edits
+fibrine.store     columnar (SoA) op-log encoding, content-addressed by BLAKE3
+fibrine.verify    convergence models + exhaustive proofs (pkg/verify)
+```
+
+Dependency direction is strictly downward: `core` depends on nothing, `text` on `core`, `doc` on
+`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`,
+`verify` on `core`+`text`+`verify`.
+
+### 2.1 Canonical shapes
+
+Every type keeps a **canonical shape** so that two replicas that have seen the same updates are
+equal *as values*, not merely equivalent:
+
+- `OrSet`: live pairs sorted by dot, tombstones sorted, no dead pair in `pairs`.
+- `Mv`: entries sorted by stamp.
+- `PnCounter`: entries sorted by agent.
+- `LwwMap` / `DocMap`: entries sorted by key.
+- `Rga`: nodes ordered by the deterministic integration rule (id order, then origin + skip rule).
+
+Merge and local operations both maintain the shape. This is what makes convergence observable as
+`a == b` and what lets `fibrine.store` produce byte-identical encodings on any host.
+
+### 2.2 fibrine.core
+
+| Type | State | Merge | Notes |
+|---|---|---|---|
+| `Lww<V>` | `value`, `Stamp { time, agent }` | greater stamp wins | `O(1)` |
+| `Mv<V>` | set of `(stamp, value)` | union by stamp | concurrent values kept |
+| `OrSet<E>` | set of `(elem, Dot)` + tombstones | union, tombstone-filtered | add-wins: a concurrent add survives a remove |
+| `PnCounter` | per-agent `(inc, dec)` | component-wise max | `value = Σinc − Σdec` |
+| `LwwMap<K,V>` | per-key `(value, stamp)` | per-key LWW | keys sorted |
+| `Lamport` / `OpId` | `time`, `(agent, time, seq)` | `max + 1` | total order `(time, agent, seq)` |
+
+### 2.3 fibrine.text
+
+A character node is `RgaChar { id: OpId, origin: Option<OpId>, ch: u32, deleted: bool }`.
+The canonical order of a node set is:
+
+1. fold nodes by id (a tombstone wins);
+2. sort by id ascending;
+3. place each node right after its origin, skipping siblings with a greater id.
+
+Because an origin's id is always smaller than the node's (Lamport `tick` precedes each insert),
+step 3 places the origin first, so the result depends on the node set and never on arrival order —
+which is exactly the commutativity the `TextModel` proof checks. Positions are stable: an insert
+never moves existing characters, and deletion is a tombstone on the node.
+
+The RGA interleaving trade-off is known and recorded in `ROADMAP.md` (W2 follow-up: Fugue-optimal
+ordering). The convergence proof covers the sequence as it is; the Fugue work is additive.
+
+### 2.4 fibrine.sync
+
+- `StateVector` — per-agent high-water marks, pointwise `max`.
+- `OpLog` — operations `(OpId, payload)` sorted by `(agent, seq)`.
+- `MerkleIndex` — per agent, a domain-separated Merkle tree (`pkg/merkle`, BLAKE3, RFC 6962 shape)
+  whose leaves are `hash_leaf(payload)`.
+- `reconcile(local, remote)` — compares per-agent roots and bisects differing ranges: only
+  mismatching ranges cross the wire, `O(log n · differing ranges)` instead of `O(n)`.
+- `pull` / `absorb` / `sync_round` — the protocol. `absorb` is idempotent and `pull` recomputes the
+  plan from scratch, so drops, duplicates and reordering are harmless.
+
+### 2.5 fibrine.store
+
+Columnar SoA encoding: four columns (`agent: u32`, `time: u64`, `seq: u64`, `length: u32`) then a
+contiguous payload column. Little-endian, magic `FIBR`, version 1. `decode_log` rejects bad magic,
+bad version, truncation and trailing bytes. `encode(decode(encode(log))) == encode(log)`.
+`log_digest` is the BLAKE3 content address of the encoding.
+
+### 2.6 fibrine.undo
+
+Each local edit records the ids it inserted and deleted. Undo tombstones the inserted ids and
+restores the deleted ones; redo re-applies. Remote edits are untouched: undo is local-aware.
+
+## 3. What is proven, and how
+
+| Proof (`fibrine.verify`) | Universe | Status |
+|---|---|---|
+| `LWW-register` | 2 replicas, 2 times | `Proof.Proved` |
+| `MV-register` | 2 replicas, 2 times | `Proof.Proved` |
+| `add-wins OR-Set` | 2 elements, 2 dots, both replicas | `Proof.Proved` |
+| `PN-counter` | 2 replicas, bounded inc/dec | `Proof.Proved` |
+| `LWW-map` | 2 keys, 2 times | `Proof.Proved` |
+| `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
+
+Run them: `blood test fibrine.verify`. A regression in any merge law fails with the shortest
+witness (`addA 0/0, addA 1/0, removeA 0`, …).
+
+## 4. Non-goals (current cut)
+
+- No garbage collection or compaction of tombstones (the op-log fits in memory).
+- No RGA-to-Fugue ordering yet (tracked in ROADMAP W2).
+- No Peritext rich-text marks yet (tracked in ROADMAP W3).
+- No network transport in this layer: `fibrine.sync` produces messages; a transport (`std.sys.Net`,
+  `std.sim.SimNet` chaos) is the consumer.
+
+## 5. Invariants
+
+1. **Blood only.** No `.rs`, `.py`, `.sh`; data and config are Blood where the toolchain accepts it.
+2. **`pub`/`priv` everywhere.** Every exported item is `pub`, every helper is `priv`.
+3. **Zero `unsafe`, zero FFI** in every library package (`caps: []`).
+4. **No reimplementation** of `pkg/merkle` (hashes, trees), `pkg/verify` (models, exploration).
+5. **Canonical shapes** maintained by every mutation.
+6. **Proofs are gates**: `fibrine.verify` must report `Proof.Proved` on every model.
+7. **Zero back-compat** before 1.0.

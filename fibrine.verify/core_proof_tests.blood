@@ -1,0 +1,35 @@
+namespace fibrine.verify
+
+// Exhaustive exploration: every reachable pair of replica states, every merge order. A violation
+// fails the test with the shortest witness trace; `explore` asserts `Proof.Proved`, so reaching
+// the end of the test is the machine-checked proof.
+
+test "convergence proof: add-wins or-set (commutative, idempotent, associative, converges)" {
+    let sp = verify.spec<OrSetModel, OrSetState, OrSetAct>(OrSetModel {})
+    let space = sp.explore(.{ name: "orset-convergence" })
+    assert space.states_len() > 100u64
+}
+
+test "convergence proof: MV-register" {
+    let sp = verify.spec<MvModel, MvState, MvAct>(MvModel {})
+    let space = sp.explore(.{ name: "mv-convergence" })
+    assert space.states_len() > 100u64
+}
+
+test "convergence proof: LWW-register" {
+    let sp = verify.spec<LwwModel, LwwState, LwwAct>(LwwModel {})
+    let space = sp.explore(.{ name: "lww-convergence" })
+    assert space.states_len() > 20u64
+}
+
+test "convergence proof: PN-counter" {
+    let sp = verify.spec<PnModel, PnState, PnAct>(PnModel {})
+    let space = sp.explore(.{ name: "pncounter-convergence" })
+    assert space.states_len() > 100u64
+}
+
+test "convergence proof: LWW-map" {
+    let sp = verify.spec<MapModel, MapState, MapAct>(MapModel {})
+    let space = sp.explore(.{ name: "lwwmap-convergence" })
+    assert space.states_len() > 100u64
+}

@@ -1,0 +1,140 @@
+/// fibrine.sync — state vectors and the operation log.
+///
+/// Every operation is `(agent, seq, payload)`. A state vector records, per agent, the greatest
+/// `seq` the holder has seen; the log holds the operations themselves, sorted by `(agent, seq)`.
+namespace fibrine.sync
+
+/// One agent's high-water mark: every operation with `seq <= seq` has been seen.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct AgentClock {
+    pub agent: u32
+    pub seq: u64
+}
+
+/// A state vector: per-agent high-water marks, sorted by agent.
+@derive(Eq, Hash, Show)
+pub struct StateVector {
+    pub clocks: Vec<AgentClock>
+}
+
+/// The empty state vector (nothing seen).
+pub fn StateVector.new() -> StateVector {
+    StateVector { clocks: Vec.new<AgentClock>() }
+}
+
+/// The greatest `seq` seen for `agent` (0 when none).
+pub fn StateVector.get(sv: StateVector, agent: u32) -> u64 {
+    for c in sv.clocks {
+        if c.agent == agent { return c.seq }
+    }
+    0u64
+}
+
+/// Record that `seq` of `agent` has been seen (the mark only moves forward).
+pub fn StateVector.observe(mut sv: StateVector, agent: u32, seq: u64) {
+    let found: bool = false
+    for i in 0..sv.clocks.len() {
+        if sv.clocks[i].agent == agent {
+            if seq > sv.clocks[i].seq { sv.clocks[i].seq = seq }
+            found = true
+        }
+    }
+    if !found {
+        sv.clocks.push(AgentClock { agent: agent, seq: seq })
+        sv.clocks.sort_by { a, b => a.agent.cmp(b.agent) }
+    }
+}
+
+/// Pointwise maximum of two state vectors.
+pub fn StateVector.merge(a: StateVector, b: StateVector) -> StateVector {
+    let out: StateVector = StateVector { clocks: a.clocks.clone() }
+    for c in b.clocks {
+        StateVector.observe(mut out, c.agent, c.seq)
+    }
+    out
+}
+
+/// Whether `id` is covered by the vector.
+pub fn StateVector.covers(sv: StateVector, id: fibrine.core.OpId) -> bool {
+    id.seq <= StateVector.get(sv, id.agent)
+}
+
+/// One logged operation: its id and its opaque payload.
+@derive(Eq, Hash, Show)
+pub struct OpRecord {
+    pub id: fibrine.core.OpId
+    pub payload: Vec<u8>
+}
+
+/// The operation log, sorted by `(agent, seq)`.
+@derive(Eq, Hash, Show)
+pub struct OpLog {
+    pub ops: Vec<OpRecord>
+}
+
+/// An empty log.
+pub fn OpLog.new() -> OpLog {
+    OpLog { ops: Vec.new<OpRecord>() }
+}
+
+/// Append an operation, keeping the log sorted and ignoring a duplicate id.
+pub fn OpLog.append(mut log: OpLog, id: fibrine.core.OpId, move payload: Vec<u8>) {
+    for r in log.ops {
+        if r.id == id { return }
+    }
+    log.ops.push(OpRecord { id: id, payload: payload })
+    log.ops.sort_by { a, b => a.id.cmp(b.id) }
+}
+
+/// The log's state vector.
+pub fn OpLog.state_vector(log: OpLog) -> StateVector {
+    let sv: StateVector = StateVector.new()
+    for r in log.ops {
+        StateVector.observe(mut sv, r.id.agent, r.id.seq)
+    }
+    sv
+}
+
+/// Every operation the holder of `remote` has not seen, in log order.
+pub fn OpLog.since(log: OpLog, remote: StateVector) -> Vec<OpRecord> {
+    let out: Vec<OpRecord> = []
+    for r in log.ops {
+        if !StateVector.covers(remote, r.id) {
+            out.push(OpRecord { id: r.id, payload: r.payload.clone() })
+        }
+    }
+    out
+}
+
+/// Merge two logs: the union of their operations, deduplicated by id and sorted.
+pub fn OpLog.merge(a: OpLog, b: OpLog) -> OpLog {
+    let out: OpLog = OpLog.new()
+    for r in a.ops {
+        OpLog.append(mut out, r.id, r.payload.clone())
+    }
+    for r in b.ops {
+        OpLog.append(mut out, r.id, r.payload.clone())
+    }
+    out
+}
+
+/// Every agent that has at least one operation, ascending.
+pub fn OpLog.agents(log: OpLog) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for r in log.ops {
+        if !out.contains(r.id.agent) { out.push(r.id.agent) }
+    }
+    out.sort()
+    out
+}
+
+/// `agent`'s operations, ascending by `seq`.
+pub fn OpLog.agent_ops(log: OpLog, agent: u32) -> Vec<OpRecord> {
+    let out: Vec<OpRecord> = []
+    for r in log.ops {
+        if r.id.agent == agent {
+            out.push(OpRecord { id: r.id, payload: r.payload.clone() })
+        }
+    }
+    out
+}

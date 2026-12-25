@@ -1,0 +1,17 @@
+namespace quickstart
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "hello")
+    fibrine.text.TextReplica.apply(mut b, ops)
+    let same: bool = fibrine.text.TextReplica.text(a) == fibrine.text.TextReplica.text(b)
+    try {
+        if same {
+            std.sys.Stdio.write_out("fibrine: converged\n")?
+        } else {
+            std.sys.Stdio.write_out("fibrine: diverged\n")?
+        }
+    } catch { std.sys.IoError { .. } => return 1u8 }
+    if same { 0u8 } else { 1u8 }
+}

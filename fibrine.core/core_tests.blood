@@ -1,0 +1,85 @@
+namespace fibrine.core
+
+test "lww: the greater stamp wins and merge is symmetric" {
+    let a: Lww<u64> = Lww.new(1u64, Stamp.new(1u64, 1u32))
+    let b: Lww<u64> = Lww.new(2u64, Stamp.new(2u64, 2u32))
+    assert Lww.merge(a, b).value == 2u64
+    assert Lww.merge(b, a).value == 2u64
+    assert Lww.merge(a, a) == a
+    assert Lww.merge(a, b) == Lww.merge(b, a)
+}
+
+test "mv: concurrent writes both survive, merge unions by stamp" {
+    let a: Mv<u64> = Mv.single(10u64, Stamp.new(3u64, 1u32))
+    let b: Mv<u64> = Mv.single(20u64, Stamp.new(3u64, 2u32))
+    let merged: Mv<u64> = Mv.merge(a.clone(), b.clone())
+    assert merged.entries.len() == 2
+    let vals: Vec<u64> = Mv.values(merged.clone())
+    assert vals.len() == 2
+    assert vals.contains(10u64) && vals.contains(20u64)
+    assert Mv.merge(b.clone(), a.clone()) == merged
+    assert Mv.merge(merged.clone(), merged.clone()) == merged
+}
+
+test "orset: add-wins — a concurrent add survives an observed remove" {
+    let a: OrSet<u64> = OrSet.new()
+    let b: OrSet<u64> = OrSet.new()
+    OrSet.add(mut a, 7u64, Dot.new(1u32, 1u64))
+    OrSet.add(mut b, 7u64, Dot.new(2u32, 1u64))
+    OrSet.remove(mut a, 7u64)
+    assert !OrSet.contains(a.clone(), 7u64)
+    let merged: OrSet<u64> = OrSet.merge(a.clone(), b.clone())
+    assert OrSet.contains(merged.clone(), 7u64)
+    assert OrSet.merge(b.clone(), a.clone()) == merged
+    assert OrSet.merge(merged.clone(), merged.clone()) == merged
+}
+
+test "orset: removing a seen add leaves the element out of the union" {
+    let a: OrSet<u64> = OrSet.new()
+    let b: OrSet<u64> = OrSet.new()
+    OrSet.add(mut a, 1u64, Dot.new(1u32, 1u64))
+    let carried: OrSet<u64> = a.clone()
+    assert OrSet.contains(b.clone(), 1u64) == false
+    OrSet.remove(mut a, 1u64)
+    let merged: OrSet<u64> = OrSet.merge(a.clone(), carried)
+    assert !OrSet.contains(merged, 1u64)
+    assert OrSet.len(a.clone()) == 0
+    assert OrSet.elements(merged).len() == 0
+}
+
+test "pncounter: inc and dec converge component-wise" {
+    let a: PnCounter = PnCounter.new()
+    let b: PnCounter = PnCounter.new()
+    PnCounter.inc(mut a, 1u32, 3u64)
+    PnCounter.dec(mut a, 1u32, 1u64)
+    PnCounter.inc(mut b, 2u32, 5u64)
+    PnCounter.dec(mut b, 2u32, 2u64)
+    let merged: PnCounter = PnCounter.merge(a, b)
+    assert PnCounter.value(merged) == 5i64
+    assert PnCounter.merge(b, a) == merged
+    assert PnCounter.merge(merged, merged) == merged
+}
+
+test "lwwmap: per-key last write wins, merge converges" {
+    let a: LwwMap<u64, u64> = LwwMap.new()
+    let b: LwwMap<u64, u64> = LwwMap.new()
+    LwwMap.put(mut a, 1u64, 10u64, Stamp.new(1u64, 1u32))
+    LwwMap.put(mut b, 1u64, 20u64, Stamp.new(2u64, 2u32))
+    LwwMap.put(mut a, 2u64, 30u64, Stamp.new(1u64, 1u32))
+    let merged: LwwMap<u64, u64> = LwwMap.merge(a.clone(), b.clone())
+    let one: Option<MapEntry<u64, u64>> = LwwMap.lookup(merged.clone(), 1u64)
+    assert one is .Some(e) && e.value == 20u64
+    assert LwwMap.len(merged.clone()) == 2
+    assert LwwMap.merge(b.clone(), a.clone()) == merged
+    assert LwwMap.merge(merged.clone(), merged.clone()) == merged
+}
+
+test "clock: lamport tick and observe" {
+    let c: Lamport = Lamport.new()
+    let c1: Lamport = Lamport.tick(mut c)
+    assert c1.time == 1u64
+    let c2: Lamport = Lamport.observe(mut c1, 10u64)
+    assert c2.time == 11u64
+    let c3: Lamport = Lamport.observe(mut c2, 2u64)
+    assert c3.time == 12u64
+}

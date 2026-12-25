@@ -1,0 +1,68 @@
+namespace fibrine.text
+
+test "rga: sequential typing replicates through operations" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let b: TextReplica = TextReplica.new(2u32)
+    let oa: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "hello")
+    TextReplica.apply(mut b, oa)
+    assert TextReplica.text(b) == "hello"
+    let ob: Vec<TextOp> = TextReplica.insert(mut b, 5u64, " world")
+    TextReplica.apply(mut a, ob)
+    assert TextReplica.text(a) == "hello world"
+    assert TextReplica.text(b) == "hello world"
+}
+
+test "rga: concurrent inserts at the same position converge" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let b: TextReplica = TextReplica.new(2u32)
+    let oa: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "abc")
+    let ob: Vec<TextOp> = TextReplica.insert(mut b, 0u64, "xyz")
+    TextReplica.apply(mut a, ob)
+    TextReplica.apply(mut b, oa)
+    assert TextReplica.text(a) == TextReplica.text(b)
+    assert TextReplica.len(a) == 6u64
+    assert TextReplica.text(a).contains("abc")
+    assert TextReplica.text(a).contains("xyz")
+}
+
+test "rga: deleting different characters concurrently converges" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let b: TextReplica = TextReplica.new(2u32)
+    let oa: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "abcdef")
+    TextReplica.apply(mut b, oa)
+    let da: Vec<TextOp> = TextReplica.delete(mut a, 0u64, 2u64)
+    let db: Vec<TextOp> = TextReplica.delete(mut b, 4u64, 2u64)
+    TextReplica.apply(mut a, db)
+    TextReplica.apply(mut b, da)
+    assert TextReplica.text(a) == "cd"
+    assert TextReplica.text(b) == "cd"
+}
+
+test "rga: idempotent — applying the same operations twice changes nothing" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "fibrine")
+    let before: str = TextReplica.text(a)
+    TextReplica.apply(mut a, ops)
+    TextReplica.apply(mut a, ops)
+    assert TextReplica.text(a) == before
+    assert TextReplica.len(a) == 7u64
+}
+
+test "rga: unicode scalars round-trip and count as characters" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let _ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "héllo→")
+    assert TextReplica.len(a) == 6u64
+    assert TextReplica.text(a) == "héllo→"
+}
+
+test "rga: state merge is order independent on concurrent replicas" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let b: TextReplica = TextReplica.new(2u32)
+    let oa: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "left")
+    let ob: Vec<TextOp> = TextReplica.insert(mut b, 0u64, "right")
+    TextReplica.merge_from(mut a, b.rga)
+    TextReplica.merge_from(mut b, a.rga)
+    let _ = ob
+    let _ = oa
+    assert TextReplica.text(a) == TextReplica.text(b)
+}

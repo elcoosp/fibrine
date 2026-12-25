@@ -1,0 +1,18 @@
+/// fibrine.verify — machine-checked convergence laws via `pkg/verify`.
+///
+/// One model per CRDT: two replicas, local operations on each, state-based merges in either
+/// direction. Exhaustive exploration of the small space (`verify.Spec.explore`) proves:
+///   * commutativity: `merge(a, b) == merge(b, a)`
+///   * idempotence:  `merge(a, a) == a`
+///   * associativity: `merge(merge(a, b), a) == merge(a, merge(b, a))`
+///   * convergence:  once both replicas have merged, `a == b`
+Package {
+    name: "fibrine.verify"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+        Dep { name: "verify", source: .Blood }
+    ]
+}

@@ -1,0 +1,129 @@
+/// fibrine.sync — Merkle range reconciliation over `pkg/merkle`.
+///
+/// Each agent's operations are laid out by `seq` and hashed into a domain-separated Merkle tree
+/// (`merkle.HashAlg.Blake3`, RFC 6962 shape). Two peers compare per-agent roots; when they differ,
+/// they bisect the agent's range, comparing range roots, until only the mismatching ranges remain.
+/// Only those ops cross the wire — the cost is O(log n · differing ranges), not O(n).
+namespace fibrine.sync
+
+/// The Merkle tree of one agent's operations: leaf `i` is `hash_leaf(payload(seq = i + 1))`.
+@derive(Eq)
+pub struct AgentTree {
+    pub agent: u32
+    pub size: u64
+    pub leaves: Vec<merkle.Digest>
+    pub root: merkle.Digest
+}
+
+/// The Merkle index of a log: one tree per agent, sorted by agent.
+@derive(Eq)
+pub struct MerkleIndex {
+    pub trees: Vec<AgentTree>
+}
+
+/// A half-open range `[from, to)` of operation sequence numbers for `agent`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct OpRange {
+    pub agent: u32
+    pub from: u64
+    pub to: u64
+}
+
+/// Root of the Merkle tree over `leaves[from..to]` (the empty range hashes to the empty root).
+pub fn range_root(leaves: [merkle.Digest], from: u64, to: u64) -> merkle.Digest {
+    merkle.root_from_leaf_hashes(.Blake3, leaves[from..to])
+}
+
+/// Build the Merkle index of a log.
+pub fn MerkleIndex.from_log(log: OpLog) -> MerkleIndex {
+    let trees: Vec<AgentTree> = []
+    let agents: Vec<u32> = OpLog.agents(log)
+    for agent in agents {
+        let ops: Vec<OpRecord> = OpLog.agent_ops(log, agent)
+        let leaves: Vec<merkle.Digest> = []
+        for r in ops {
+            leaves.push(merkle.HashAlg.hash_leaf(.Blake3, r.payload))
+        }
+        let root: merkle.Digest = merkle.root_from_leaf_hashes(.Blake3, leaves)
+        trees.push(AgentTree { agent: agent, size: leaves.len(), leaves: leaves, root: root })
+    }
+    MerkleIndex { trees: trees }
+}
+
+/// The tree for `agent`, or an empty tree when the index has none.
+pub fn MerkleIndex.tree(index: MerkleIndex, agent: u32) -> AgentTree {
+    for t in index.trees {
+        if t.agent == agent { return t.clone() }
+    }
+    AgentTree {
+        agent: agent,
+        size: 0u64,
+        leaves: Vec.new<merkle.Digest>(),
+        root: merkle.root_from_leaf_hashes(.Blake3, Vec.new<merkle.Digest>()),
+    }
+}
+
+/// Whether two trees are equal at the root.
+pub fn AgentTree.same_root(a: AgentTree, b: AgentTree) -> bool {
+    a.size == b.size && a.root == b.root
+}
+
+/// Bisect one agent's range, appending to `out` the sub-ranges where `local` holds leaves that
+/// `remote` does not.
+priv fn bisect(local: AgentTree, remote: AgentTree, from: u64, to: u64, mut out: Vec<OpRange>) {
+    if from >= to { return }
+    if from >= remote.size {
+        out.push(OpRange { agent: local.agent, from: from + 1u64, to: to + 1u64 })
+        return
+    }
+    let cmp_to: u64 = if to <= remote.size { to } else { remote.size }
+    let same: bool = range_root(local.leaves, from, cmp_to) == range_root(remote.leaves, from, cmp_to)
+    if same {
+        if cmp_to < to {
+            bisect(local, remote, cmp_to, to, mut out)
+        }
+        return
+    }
+    if to - from <= 1u64 {
+        out.push(OpRange { agent: local.agent, from: from + 1u64, to: to + 1u64 })
+        return
+    }
+    let mid: u64 = from + (to - from) / 2u64
+    bisect(local, remote, from, mid, mut out)
+    bisect(local, remote, mid, to, mut out)
+}
+
+/// Every range of `local` that `remote` lacks, found by comparing roots and bisecting.
+pub fn reconcile(local: MerkleIndex, remote: MerkleIndex) -> Vec<OpRange> {
+    let out: Vec<OpRange> = []
+    for t in local.trees {
+        let r: AgentTree = MerkleIndex.tree(remote, t.agent)
+        if AgentTree.same_root(t, r) { continue }
+        bisect(t, r, 0u64, t.size, mut out)
+    }
+    out
+}
+
+/// The operations of `log` lying in `ranges`, ascending.
+pub fn take_ranges(log: OpLog, ranges: Vec<OpRange>) -> Vec<OpRecord> {
+    let out: Vec<OpRecord> = []
+    for r in log.ops {
+        let seq: u64 = r.id.seq
+        let hit: bool = false
+        for range in ranges {
+            if range.agent == r.id.agent && seq >= range.from && seq < range.to {
+                hit = true
+            }
+        }
+        if hit {
+            out.push(OpRecord { id: r.id, payload: r.payload.clone() })
+        }
+    }
+    out
+}
+
+/// The operations `local` has that `remote` lacks, using Merkle range reconciliation.
+pub fn missing_ops(local: OpLog, remote: OpLog) -> Vec<OpRecord> {
+    let plan: Vec<OpRange> = reconcile(MerkleIndex.from_log(local), MerkleIndex.from_log(remote))
+    take_ranges(local, plan)
+}

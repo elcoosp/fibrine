@@ -1,0 +1,10 @@
+/// fibrine.sync — state vectors, Merkle range reconciliation (`pkg/merkle`) and the sync protocol.
+Package {
+    name: "fibrine.sync"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "merkle", source: .Blood }
+    ]
+}

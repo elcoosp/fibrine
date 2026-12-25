@@ -1,0 +1,7 @@
+/// fibrine.core — pure state-based CRDTs: LWW/MV register, add-wins OR-Set, PN-counter, LWW-map,
+/// Lamport clocks. No capabilities, no FFI, zero `unsafe`.
+Package {
+    name: "fibrine.core"
+    version: "0.1.0"
+    caps: []
+}

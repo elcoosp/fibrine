@@ -1,0 +1,27 @@
+/// fibrine.core — LWW register (last-writer-wins).
+///
+/// State-based: a register is a value plus the [[fibrine.core.Stamp]] that wrote it. `merge` keeps
+/// the greater stamp, so it is commutative, idempotent and associative by construction.
+namespace fibrine.core
+
+/// A register holding one value written at `stamp`.
+@derive(Copy, Eq, Hash, Show)
+pub struct Lww<V> {
+    pub value: V
+    pub stamp: Stamp
+}
+
+/// Write `value` at `stamp`.
+pub fn Lww.new<V>(move value: V, stamp: Stamp) -> Lww<V> {
+    Lww { value: value, stamp: stamp }
+}
+
+/// The winning stamp between two writes (`a` on a tie, which can only be the same write).
+pub fn Lww.winner<V>(a: Lww<V>, b: Lww<V>) -> Stamp {
+    if b.stamp > a.stamp { b.stamp } else { a.stamp }
+}
+
+/// Pure merge: the write with the greater stamp survives.
+pub fn Lww.merge<V: std.Clone>(a: Lww<V>, b: Lww<V>) -> Lww<V> {
+    if b.stamp > a.stamp { b.clone() } else { a.clone() }
+}

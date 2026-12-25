@@ -1,0 +1,80 @@
+/// fibrine.undo — local-aware undo/redo.
+///
+/// Each local edit is recorded as the ids it inserted and the ids it deleted. Undo inverts the
+/// edit on the local replica: inserted characters are tombstoned, deleted characters are restored
+/// (`deleted = false`). Remote edits are never touched, so undo stays local-aware.
+namespace fibrine.undo
+
+/// One undoable local edit.
+@derive(Eq, Hash, Show)
+pub struct UndoGroup {
+    pub inserts: Vec<fibrine.core.OpId>
+    pub deletes: Vec<fibrine.core.OpId>
+}
+
+/// The undo/redo stacks.
+@derive(Eq, Hash, Show)
+pub struct UndoStack {
+    pub undo_groups: Vec<UndoGroup>
+    pub redo_groups: Vec<UndoGroup>
+}
+
+/// An empty stack.
+pub fn UndoStack.new() -> UndoStack {
+    UndoStack { undo_groups: Vec.new<UndoGroup>(), redo_groups: Vec.new<UndoGroup>() }
+}
+
+/// Whether an undo is available.
+pub fn UndoStack.can_undo(s: UndoStack) -> bool {
+    s.undo_groups.len() > 0u64
+}
+
+/// Whether a redo is available.
+pub fn UndoStack.can_redo(s: UndoStack) -> bool {
+    s.redo_groups.len() > 0u64
+}
+
+/// Record a local edit. A new edit clears the redo stack.
+pub fn UndoStack.record(mut s: UndoStack, group: UndoGroup) {
+    s.undo_groups.push(UndoGroup { inserts: group.inserts.clone(), deletes: group.deletes.clone() })
+    s.redo_groups.clear()
+}
+
+/// Set the tombstone flag of `id` on a replica's sequence.
+priv fn set_deleted(mut r: fibrine.text.TextReplica, id: fibrine.core.OpId, deleted: bool) {
+    for i in 0..r.rga.chars.len() {
+        if r.rga.chars[i].id == id {
+            r.rga.chars[i].deleted = deleted
+        }
+    }
+}
+
+/// Undo the most recent local edit. Returns the ids the undo touched.
+pub fn UndoStack.undo(mut s: UndoStack, mut r: fibrine.text.TextReplica) -> Vec<fibrine.core.OpId> {
+    let touched: Vec<fibrine.core.OpId> = []
+    let popped: Option<UndoGroup> = try { Option.Some(s.undo_groups.pop()?) } catch { std.NotFound { .. } => Option.None }
+    match popped {
+        Option.Some(g) => {
+            for id in g.inserts { set_deleted(mut r, id, true); touched.push(id) }
+            for id in g.deletes { set_deleted(mut r, id, false); touched.push(id) }
+            s.redo_groups.push(g)
+        },
+        Option.None => (),
+    }
+    touched
+}
+
+/// Redo the most recently undone edit. Returns the ids the redo touched.
+pub fn UndoStack.redo(mut s: UndoStack, mut r: fibrine.text.TextReplica) -> Vec<fibrine.core.OpId> {
+    let touched: Vec<fibrine.core.OpId> = []
+    let popped: Option<UndoGroup> = try { Option.Some(s.redo_groups.pop()?) } catch { std.NotFound { .. } => Option.None }
+    match popped {
+        Option.Some(g) => {
+            for id in g.inserts { set_deleted(mut r, id, false); touched.push(id) }
+            for id in g.deletes { set_deleted(mut r, id, true); touched.push(id) }
+            s.undo_groups.push(g)
+        },
+        Option.None => (),
+    }
+    touched
+}

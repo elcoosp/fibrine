@@ -1,0 +1,9 @@
+/// fibrine.text — collaborative text: a character-level RGA sequence with stable positions.
+Package {
+    name: "fibrine.text"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "fibrine.core" }
+    ]
+}

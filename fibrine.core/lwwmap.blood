@@ -1,0 +1,87 @@
+/// fibrine.core — LWW-map (last-writer-wins per key).
+///
+/// A map from `K` to an [[Lww]] register per key. `merge` keeps, for each key, the write with the
+/// greater stamp; keys are ordered so two replicas that have seen the same writes hold the same
+/// state.
+namespace fibrine.core
+
+/// One key's current write.
+@derive(Copy, Eq, Hash, Show)
+pub struct MapEntry<K, V> {
+    pub key: K
+    pub value: V
+    pub stamp: Stamp
+}
+
+/// A last-writer-wins map.
+@derive(Eq, Hash, Show)
+pub struct LwwMap<K, V> {
+    pub entries: Vec<MapEntry<K, V>>
+}
+
+/// An empty map.
+pub fn LwwMap.new<K, V>() -> LwwMap<K, V> {
+    LwwMap { entries: Vec.new<MapEntry<K, V>>() }
+}
+
+/// Write `value` under `key` at `stamp` if that stamp is newer than the key's current one.
+pub fn LwwMap.put<K: std.Eq + std.Clone + std.Ord, V>(mut m: LwwMap<K, V>, key: K, move value: V, stamp: Stamp) {
+    for i in 0..m.entries.len() {
+        if m.entries[i].key == key {
+            if stamp > m.entries[i].stamp {
+                m.entries[i] = MapEntry { key: key.clone(), value: value, stamp: stamp }
+            }
+            return
+        }
+    }
+    m.entries.push(MapEntry { key: key.clone(), value: value, stamp: stamp })
+    m.entries.sort_by { a, b => a.key.cmp(b.key) }
+}
+
+/// The write held for `key`, if any.
+pub fn LwwMap.lookup<K: std.Eq + std.Clone, V: std.Clone>(m: LwwMap<K, V>, key: K) -> Option<MapEntry<K, V>> {
+    for e in m.entries {
+        if e.key == key { return Option.Some(e.clone()) }
+    }
+    Option.None
+}
+
+/// Whether `key` is present.
+pub fn LwwMap.contains<K: std.Eq, V>(m: LwwMap<K, V>, key: K) -> bool {
+    for e in m.entries {
+        if e.key == key { return true }
+    }
+    false
+}
+
+/// Number of keys.
+pub fn LwwMap.len<K, V>(m: LwwMap<K, V>) -> u64 {
+    m.entries.len()
+}
+
+/// Pure merge: per key the greater stamp wins. Output is sorted by key so the merge of two
+/// replicas holding the same writes is byte-identical.
+pub fn LwwMap.merge<K: std.Clone + std.Eq + std.Ord, V: std.Clone>(a: LwwMap<K, V>, b: LwwMap<K, V>) -> LwwMap<K, V> {
+    let keys: Vec<K> = []
+    for e in a.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    for e in b.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    keys.sort()
+    let out: Vec<MapEntry<K, V>> = []
+    for k in keys {
+        let ea: Option<MapEntry<K, V>> = LwwMap.lookup(a, k)
+        let eb: Option<MapEntry<K, V>> = LwwMap.lookup(b, k)
+        match (ea, eb) {
+            (Option.Some(x), Option.Some(y)) => {
+                if y.stamp > x.stamp {
+                    out.push(MapEntry { key: k.clone(), value: y.value, stamp: y.stamp })
+                } else {
+                    out.push(MapEntry { key: k.clone(), value: x.value, stamp: x.stamp })
+                }
+            },
+            (Option.Some(x), Option.None) => out.push(MapEntry { key: k.clone(), value: x.value, stamp: x.stamp }),
+            (Option.None, Option.Some(y)) => out.push(MapEntry { key: k.clone(), value: y.value, stamp: y.stamp }),
+            (Option.None, Option.None) => (),
+        }
+    }
+    LwwMap { entries: out }
+}

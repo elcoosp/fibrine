@@ -1,0 +1,12 @@
+/// The README's five-line example, compiled and runnable.
+Package {
+    name: "quickstart"
+    version: "0.1.0"
+    entry: "quickstart.main"
+    caps: [.Stdio]
+    test_caps: [.Stdio]
+    deps: [
+        Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.sync" }
+    ]
+}

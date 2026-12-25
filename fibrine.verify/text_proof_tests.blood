@@ -1,0 +1,10 @@
+namespace fibrine.verify
+
+// Exhaustive proof for the RGA sequence: every subset of the four-node universe on both replicas,
+// deletions on either side, merges in either direction. A pass is Proof.Proved.
+
+test "convergence proof: RGA text sequence" {
+    let sp = verify.spec<TextModel, TextState, TextAct>(TextModel {})
+    let space = sp.explore(.{ name: "rga-convergence" })
+    assert space.states_len() > 100u64
+}

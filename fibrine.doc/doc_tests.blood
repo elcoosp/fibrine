@@ -1,0 +1,54 @@
+namespace fibrine.doc
+
+priv fn st(time: u64, agent: u32) -> fibrine.core.Stamp {
+    fibrine.core.Stamp.new(time, agent)
+}
+
+test "doc: scalar writes are last-writer-wins and merge symmetrically" {
+    let a: DocMap = DocMap.new()
+    let b: DocMap = DocMap.new()
+    DocMap.set_int(mut a, "n", 1i64, st(1u64, 1u32))
+    DocMap.set_int(mut b, "n", 2i64, st(2u64, 2u32))
+    DocMap.set_str(mut a, "who", "alice", st(1u64, 1u32))
+    let m: DocMap = DocMap.merge(a, b)
+    assert DocMap.get_int(m, "n") == Option.Some(2i64)
+    assert DocMap.get_str(m, "who") == Option.Some("alice")
+    assert DocMap.merge(b, a) == m
+    assert DocMap.merge(m, m) == m
+}
+
+test "doc: nested maps merge recursively" {
+    let a: DocMap = DocMap.new()
+    let b: DocMap = DocMap.new()
+    DocMap.set_int(mut a, "x", 1i64, st(1u64, 1u32))
+    DocMap.set_str(mut b, "y", "hello", st(1u64, 2u32))
+    let na: DocMap = a.clone()
+    let nb: DocMap = b.clone()
+    let ra: DocMap = DocMap.new()
+    let rb: DocMap = DocMap.new()
+    DocMap.set_map(mut ra, "cfg", na, st(1u64, 1u32))
+    DocMap.set_map(mut rb, "cfg", nb, st(2u64, 2u32))
+    let merged: DocMap = DocMap.merge(ra, rb)
+    let cfg: Option<DocMap> = DocMap.get_map(merged, "cfg")
+    let inner: DocMap = cfg ?? DocMap.new()
+    assert DocMap.get_int(inner, "x") == Option.Some(1i64)
+    assert DocMap.get_str(inner, "y") == Option.Some("hello")
+    assert DocMap.merge(rb, ra) == merged
+}
+
+test "doc: concurrent text inside two replicas merges to the same string" {
+    let t1: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let t2: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let o1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut t1, 0u64, "abcd")
+    fibrine.text.TextReplica.apply(mut t2, o1)
+    let _o2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut t2, 4u64, "EF")
+    let d1: DocMap = DocMap.new()
+    let d2: DocMap = DocMap.new()
+    DocMap.set_text(mut d1, "body", t1.rga, st(1u64, 1u32))
+    DocMap.set_text(mut d2, "body", t2.rga, st(2u64, 2u32))
+    let merged: DocMap = DocMap.merge(d1, d2)
+    assert DocMap.merge(d2, d1) == merged
+    let body: Option<fibrine.text.Rga> = DocMap.get_text(merged, "body")
+    let rga: fibrine.text.Rga = body ?? fibrine.text.Rga.new()
+    assert fibrine.text.Rga.text(rga) == "abcdEF"
+}

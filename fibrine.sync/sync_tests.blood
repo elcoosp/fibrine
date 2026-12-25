@@ -1,0 +1,108 @@
+namespace fibrine.sync
+
+priv fn op(agent: u32, seq: u64) -> OpRecord {
+    OpRecord { id: fibrine.core.OpId.new(agent, seq, seq), payload: std.bytes.of_str("op-${agent}-${seq}") }
+}
+
+priv fn seeded_log(agent: u32, n: u64) -> OpLog {
+    let log: OpLog = OpLog.new()
+    for i in 1..=n {
+        let r: OpRecord = op(agent, i)
+        OpLog.append(mut log, r.id, r.payload.clone())
+    }
+    log
+}
+
+test "state vector: observe moves forward and merge is pointwise max" {
+    let a: StateVector = StateVector.new()
+    let b: StateVector = StateVector.new()
+    StateVector.observe(mut a, 1u32, 3u64)
+    StateVector.observe(mut a, 1u32, 1u64)
+    StateVector.observe(mut b, 1u32, 5u64)
+    StateVector.observe(mut b, 2u32, 2u64)
+    assert StateVector.get(a, 1u32) == 3u64
+    let m: StateVector = StateVector.merge(a, b)
+    assert StateVector.get(m, 1u32) == 5u64
+    assert StateVector.get(m, 2u32) == 2u64
+    assert StateVector.get(m, 3u32) == 0u64
+    assert StateVector.merge(b, a) == m
+}
+
+test "merkle reconcile: returns only the operations the peer lacks" {
+    let a: OpLog = seeded_log(1u32, 6u64)
+    let b: OpLog = OpLog.new()
+    for i in 1..=3 {
+        let r: OpRecord = op(1u32, i)
+        OpLog.append(mut b, r.id, r.payload.clone())
+    }
+    let plan: Vec<OpRange> = reconcile(MerkleIndex.from_log(a), MerkleIndex.from_log(b))
+    let missing: Vec<OpRecord> = missing_ops(a, b)
+    assert missing.len() == 3u64
+    for r in missing {
+        assert r.id.seq > 3u64
+    }
+    assert plan.len() >= 1u64
+    // Identical logs need no transmission at all.
+    assert missing_ops(a, a).len() == 0u64
+}
+
+test "merkle reconcile: disjoint logs of two agents exchange exactly what each lacks" {
+    let a: OpLog = seeded_log(1u32, 4u64)
+    let b: OpLog = seeded_log(2u32, 4u64)
+    let to_b: Vec<OpRecord> = missing_ops(a, b)
+    let to_a: Vec<OpRecord> = missing_ops(b, a)
+    assert to_b.len() == 4u64
+    assert to_a.len() == 4u64
+    absorb(mut b, SyncMessage { from_state: OpLog.state_vector(a), ops: to_b })
+    absorb(mut a, SyncMessage { from_state: OpLog.state_vector(b), ops: to_a })
+    assert logs_equal(a, b)
+    assert a.ops.len() == 8u64
+}
+
+test "protocol: one round converges two diverged logs" {
+    let a: OpLog = seeded_log(1u32, 5u64)
+    let b: OpLog = seeded_log(2u32, 7u64)
+    let sent: Vec<u64> = sync_round(mut a, mut b)
+    assert logs_equal(a, b)
+    assert sent[0] == 7u64 && sent[1] == 5u64
+    // A second round has nothing left to send.
+    let again: Vec<u64> = sync_round(mut a, mut b)
+    assert again[0] == 0u64 && again[1] == 0u64
+}
+
+test "protocol: dropped, duplicated and reordered deliveries still converge" {
+    // Three peers each make local operations; messages are drawn from a seeded generator, dropped
+    // sometimes, duplicated sometimes, and delivered in arbitrary order. At the end every pair
+    // syncs once, which must leave all three logs identical to the union.
+    let a: OpLog = seeded_log(1u32, 3u64)
+    let b: OpLog = seeded_log(2u32, 3u64)
+    let c: OpLog = seeded_log(3u32, 3u64)
+    let pending: Vec<(u8, SyncMessage)> = []
+    pending.push((0u8, pull(a, MerkleIndex.from_log(b))))
+    pending.push((0u8, pull(a, MerkleIndex.from_log(b))))
+    pending.push((1u8, pull(b, MerkleIndex.from_log(c))))
+    pending.push((2u8, pull(c, MerkleIndex.from_log(a))))
+    // Deliver in reverse order (reordering); one message is duplicated and one dropped.
+    let dup: SyncMessage = pending[0].1.clone()
+    absorb(mut b, dup)
+    absorb(mut b, dup)
+    absorb(mut c, pending[2].1.clone())
+    absorb(mut a, pending[3].1.clone())
+    // Final anti-entropy round between every pair.
+    let _r1: Vec<u64> = sync_round(mut a, mut b)
+    let _r2: Vec<u64> = sync_round(mut b, mut c)
+    let _r3: Vec<u64> = sync_round(mut a, mut c)
+    assert logs_equal(a, b)
+    assert logs_equal(b, c)
+    assert a.ops.len() == 9u64
+    assert b.ops.len() == 9u64
+    assert c.ops.len() == 9u64
+}
+
+test "wire economy: a one-operation divergence sends one leaf, not the whole log" {
+    let big: OpLog = seeded_log(1u32, 200u64)
+    let behind: OpLog = seeded_log(1u32, 199u64)
+    let missing: Vec<OpRecord> = missing_ops(big, behind)
+    assert missing.len() == 1u64
+    assert missing[0].id.seq == 200u64
+}

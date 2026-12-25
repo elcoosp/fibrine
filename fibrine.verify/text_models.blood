@@ -1,0 +1,143 @@
+/// fibrine.verify — convergence model for `fibrine.text.Rga`.
+///
+/// Four fixed nodes cover the interesting shapes: two roots (no origin) and two concurrent
+/// children of the first root. Every subset can be inserted on either replica, deleted on either
+/// replica, and merged in either direction; the invariants are the merge laws plus convergence.
+namespace fibrine.verify
+
+/// Node `n` of the fixed four-node universe.
+pub fn text_node(n: u8) -> fibrine.text.RgaChar {
+    let root: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    match n {
+        0u8 => fibrine.text.RgaChar { id: root, origin: Option.None, ch: 97u32, deleted: false },
+        1u8 => fibrine.text.RgaChar {
+            id: fibrine.core.OpId.new(1u32, 2u64, 2u64),
+            origin: Option.Some(root),
+            ch: 98u32,
+            deleted: false,
+        },
+        2u8 => fibrine.text.RgaChar {
+            id: fibrine.core.OpId.new(2u32, 1u64, 1u64),
+            origin: Option.None,
+            ch: 99u32,
+            deleted: false,
+        },
+        _ => fibrine.text.RgaChar {
+            id: fibrine.core.OpId.new(2u32, 2u64, 2u64),
+            origin: Option.Some(root),
+            ch: 100u32,
+            deleted: false,
+        },
+    }
+}
+
+@derive(Eq, Hash)
+pub struct TextState {
+    pub a: fibrine.text.Rga
+    pub b: fibrine.text.Rga
+    pub a_got_b: bool
+    pub b_got_a: bool
+}
+
+@derive(Copy, Eq, Hash)
+pub enum TextAct {
+    InsertA { node: u8 }
+    InsertB { node: u8 }
+    DeleteA { node: u8 }
+    DeleteB { node: u8 }
+    MergeAB
+    MergeBA
+}
+
+@derive(Copy)
+pub struct TextModel {}
+
+impl verify.Named<TextAct> for TextModel {
+    fn action_name(_m: Self, a: TextAct) -> str {
+        match a {
+            TextAct.InsertA { node } => "insertA ${node}",
+            TextAct.InsertB { node } => "insertB ${node}",
+            TextAct.DeleteA { node } => "deleteA ${node}",
+            TextAct.DeleteB { node } => "deleteB ${node}",
+            TextAct.MergeAB => "mergeAB",
+            TextAct.MergeBA => "mergeBA",
+        }
+    }
+}
+
+pub fn text_step(s: TextState, a: TextAct) -> Option<TextState> {
+    match a {
+        TextAct.InsertA { node } => {
+            let na: fibrine.text.Rga = s.a.clone()
+            fibrine.text.Rga.integrate(mut na, text_node(node))
+            Option.Some(TextState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        TextAct.InsertB { node } => {
+            let nb: fibrine.text.Rga = s.b.clone()
+            fibrine.text.Rga.integrate(mut nb, text_node(node))
+            Option.Some(TextState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        TextAct.DeleteA { node } => {
+            let na: fibrine.text.Rga = s.a.clone()
+            fibrine.text.Rga.apply(mut na, fibrine.text.TextOp.Delete { target: text_node(node).id })
+            Option.Some(TextState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        TextAct.DeleteB { node } => {
+            let nb: fibrine.text.Rga = s.b.clone()
+            fibrine.text.Rga.apply(mut nb, fibrine.text.TextOp.Delete { target: text_node(node).id })
+            Option.Some(TextState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        TextAct.MergeAB => Option.Some(TextState {
+            a: fibrine.text.Rga.merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        TextAct.MergeBA => Option.Some(TextState {
+            a: s.a.clone(),
+            b: fibrine.text.Rga.merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+    }
+}
+
+pub fn text_check(s: TextState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.text.Rga = fibrine.text.Rga.merge(s.a, s.b)
+    let ba: fibrine.text.Rga = fibrine.text.Rga.merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("commutativity")))
+    }
+    if fibrine.text.Rga.merge(s.a, s.a) != s.a || fibrine.text.Rga.merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("idempotence")))
+    }
+    if fibrine.text.Rga.merge(ab, s.a) != fibrine.text.Rga.merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("rga", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<TextState, TextAct> for TextModel {
+    fn init(_m: Self, mut out: Vec<TextState>) {
+        out.push(TextState {
+            a: fibrine.text.Rga.new(),
+            b: fibrine.text.Rga.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: TextState, mut out: Vec<TextAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(TextAct.InsertA { node: node })
+            out.push(TextAct.InsertB { node: node })
+            out.push(TextAct.DeleteA { node: node })
+            out.push(TextAct.DeleteB { node: node })
+        }
+        out.push(TextAct.MergeAB)
+        out.push(TextAct.MergeBA)
+    }
+    fn step(_m: Self, s: TextState, a: TextAct) -> Option<TextState> { text_step(s, a) }
+    fn check(_m: Self, s: TextState, mut broken: Vec<verify.FailureId>) { text_check(s, mut broken) }
+}

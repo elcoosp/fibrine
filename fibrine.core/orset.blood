@@ -1,0 +1,141 @@
+/// fibrine.core — observed-remove set, add-wins (OR-Set).
+///
+/// Each add of an element carries its own [[Dot]] (one replica, one sequence number); the pair
+/// `(element, dot)` identifies that add. Removing an element tombstones every pair this replica has
+/// observed for it. Merging unions the live pairs and the tombstones; a tombstoned pair can never
+/// come back, and a concurrent add this replica has not seen survives the remove (add-wins).
+///
+/// Canonical shape: `pairs` holds only live pairs, sorted by dot; `tombstones` is sorted. Local
+/// operations and `merge` both maintain that shape, so `merge(s, s) == s` holds for every reachable
+/// state (and `fibrine.verify` proves it).
+namespace fibrine.core
+
+/// Identity of one add: `agent`'s `seq`-th operation.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Dot {
+    pub agent: u32
+    pub seq: u64
+}
+
+/// A fresh dot.
+pub fn Dot.new(agent: u32, seq: u64) -> Dot {
+    Dot { agent: agent, seq: seq }
+}
+
+/// One add: element `elem` was introduced by `dot`.
+@derive(Copy, Eq, Hash, Show)
+pub struct OrPair<E> {
+    pub elem: E
+    pub dot: Dot
+}
+
+/// Whether `(elem, dot)` is in a list of pairs.
+priv fn pairs_have<E: std.Eq>(pairs: [OrPair<E>], elem: E, dot: Dot) -> bool {
+    for p in pairs {
+        if p.dot == dot && p.elem == elem { return true }
+    }
+    false
+}
+
+/// Sort pairs by dot (dots are unique per live add).
+priv fn pairs_sort<E>(mut pairs: Vec<OrPair<E>>) {
+    pairs.sort_by { a, b => a.dot.cmp(b.dot) }
+}
+
+/// An add-wins observed-remove set over `E`.
+@derive(Eq, Hash, Show)
+pub struct OrSet<E> {
+    pub pairs: Vec<OrPair<E>>
+    pub tombstones: Vec<OrPair<E>>
+}
+
+/// An empty set.
+pub fn OrSet.new<E>() -> OrSet<E> {
+    OrSet { pairs: Vec.new<OrPair<E>>(), tombstones: Vec.new<OrPair<E>>() }
+}
+
+/// Whether `(elem, dot)` has been tombstoned.
+pub fn OrSet.tombstoned<E: std.Eq>(s: OrSet<E>, elem: E, dot: Dot) -> bool {
+    pairs_have(s.tombstones, elem, dot)
+}
+
+/// Whether one live pair `(elem, dot)` is already held.
+pub fn OrSet.has_pair<E: std.Eq>(s: OrSet<E>, elem: E, dot: Dot) -> bool {
+    pairs_have(s.pairs, elem, dot)
+}
+
+/// Add `elem` under `dot`. A pair that is already tombstoned is ignored: the add carried by this
+/// dot has been observed and removed.
+pub fn OrSet.add<E: std.Eq + std.Clone>(mut s: OrSet<E>, elem: E, dot: Dot) {
+    if OrSet.tombstoned(s, elem, dot) { return }
+    if OrSet.has_pair(s, elem, dot) { return }
+    s.pairs.push(OrPair { elem: elem.clone(), dot: dot })
+    pairs_sort(mut s.pairs)
+}
+
+/// Remove every pair this replica has observed for `elem`.
+pub fn OrSet.remove<E: std.Eq + std.Clone>(mut s: OrSet<E>, elem: E) {
+    let kept: Vec<OrPair<E>> = []
+    for p in s.pairs {
+        if p.elem == elem {
+            if !pairs_have(s.tombstones, p.elem, p.dot) {
+                s.tombstones.push(OrPair { elem: p.elem.clone(), dot: p.dot })
+            }
+        } else {
+            kept.push(OrPair { elem: p.elem.clone(), dot: p.dot })
+        }
+    }
+    s.pairs = kept
+    pairs_sort(mut s.tombstones)
+}
+
+/// Whether `elem` is in the set: at least one of its adds is live.
+pub fn OrSet.contains<E: std.Eq>(s: OrSet<E>, elem: E) -> bool {
+    for p in s.pairs {
+        if p.elem == elem { return true }
+    }
+    false
+}
+
+/// The live elements, in first-add order (by dot).
+pub fn OrSet.elements<E: std.Clone + std.Eq>(s: OrSet<E>) -> Vec<E> {
+    let out: Vec<E> = []
+    for p in s.pairs {
+        if !out.contains(p.elem) {
+            out.push(p.elem.clone())
+        }
+    }
+    out
+}
+
+/// Number of live elements.
+pub fn OrSet.len<E: std.Clone + std.Eq>(s: OrSet<E>) -> u64 {
+    OrSet.elements(s).len()
+}
+
+/// Pure merge: union of live pairs and tombstones. A pair tombstoned in either input is dropped;
+/// the result is sorted, so `merge(a, b) == merge(b, a)` as state equality.
+pub fn OrSet.merge<E: std.Clone + std.Eq>(a: OrSet<E>, b: OrSet<E>) -> OrSet<E> {
+    let tombs: Vec<OrPair<E>> = []
+    for p in a.tombstones {
+        if !pairs_have(tombs, p.elem, p.dot) { tombs.push(OrPair { elem: p.elem.clone(), dot: p.dot }) }
+    }
+    for p in b.tombstones {
+        if !pairs_have(tombs, p.elem, p.dot) { tombs.push(OrPair { elem: p.elem.clone(), dot: p.dot }) }
+    }
+    let pairs: Vec<OrPair<E>> = []
+    for p in a.pairs {
+        if !pairs_have(tombs, p.elem, p.dot) && !pairs_have(pairs, p.elem, p.dot) {
+            pairs.push(OrPair { elem: p.elem.clone(), dot: p.dot })
+        }
+    }
+    for p in b.pairs {
+        if !pairs_have(tombs, p.elem, p.dot) && !pairs_have(pairs, p.elem, p.dot) {
+            pairs.push(OrPair { elem: p.elem.clone(), dot: p.dot })
+        }
+    }
+    let sorted_tombs: Vec<OrPair<E>> = tombs
+    pairs_sort(mut sorted_tombs)
+    pairs_sort(mut pairs)
+    OrSet { pairs: pairs, tombstones: sorted_tombs }
+}

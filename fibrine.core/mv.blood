@@ -1,0 +1,89 @@
+/// fibrine.core — multi-value register (MV-register).
+///
+/// Keeps every concurrently written value: each write is keyed by its [[fibrine.core.Stamp]]. A
+/// reader sees all values carrying the register's greatest Lamport time (the concurrent frontier);
+/// `merge` is set union by stamp.
+namespace fibrine.core
+
+/// One write in an MV register.
+@derive(Copy, Eq, Hash, Show)
+pub struct MvEntry<V> {
+    pub stamp: Stamp
+    pub value: V
+}
+
+/// A register keeping every concurrent write.
+@derive(Eq, Hash, Show)
+pub struct Mv<V> {
+    pub entries: Vec<MvEntry<V>>
+}
+
+/// An empty register.
+pub fn Mv.new<V>() -> Mv<V> {
+    Mv { entries: Vec.new<MvEntry<V>>() }
+}
+
+/// A register with a single write.
+pub fn Mv.single<V>(move value: V, stamp: Stamp) -> Mv<V> {
+    Mv { entries: [MvEntry { stamp: stamp, value: value }] }
+}
+
+/// Whether a write with `stamp` is already held.
+pub fn Mv.has<V>(r: Mv<V>, stamp: Stamp) -> bool {
+    for e in r.entries {
+        if e.stamp == stamp { return true }
+    }
+    false
+}
+
+/// Whether a list of entries already holds `stamp`.
+priv fn mv_has<V>(entries: [MvEntry<V>], stamp: Stamp) -> bool {
+    for e in entries {
+        if e.stamp == stamp { return true }
+    }
+    false
+}
+
+/// Add a write, keeping the existing one if the same stamp is already present.
+pub fn Mv.assign<V>(mut r: Mv<V>, move value: V, stamp: Stamp) {
+    if !Mv.has(r, stamp) {
+        r.entries.push(MvEntry { stamp: stamp, value: value })
+        r.entries.sort_by { a, b => a.stamp.cmp(b.stamp) }
+    }
+}
+
+/// Merge two registers: the union of their writes, deduplicated by stamp.
+pub fn Mv.merge<V: std.Clone>(a: Mv<V>, b: Mv<V>) -> Mv<V> {
+    let out: Vec<MvEntry<V>> = []
+    for e in a.entries {
+        out.push(MvEntry { stamp: e.stamp, value: e.value.clone() })
+    }
+    for e in b.entries {
+        if !mv_has(out, e.stamp) {
+            out.push(MvEntry { stamp: e.stamp, value: e.value.clone() })
+        }
+    }
+    out.sort_by { a, b => a.stamp.cmp(b.stamp) }
+    Mv { entries: out }
+}
+
+/// The concurrent frontier: every value whose write carries the register's greatest Lamport time,
+/// oldest stamp first. Deterministic for a given state.
+pub fn Mv.values<V: std.Clone>(r: Mv<V>) -> Vec<V> {
+    let max_time: u64 = 0u64
+    for e in r.entries {
+        if e.stamp.time > max_time { max_time = e.stamp.time }
+    }
+    let kept: Vec<MvEntry<V>> = []
+    for e in r.entries {
+        if e.stamp.time == max_time {
+            kept.push(MvEntry { stamp: e.stamp, value: e.value.clone() })
+        }
+    }
+    kept.sort_by { a, b => a.stamp.cmp(b.stamp) }
+    let out: Vec<V> = []
+    for e in kept {
+        out.push(e.value.clone())
+    }
+    out
+}

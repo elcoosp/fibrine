@@ -1,0 +1,265 @@
+/// fibrine.text — RGA sequence: one node per character, ordered by a deterministic integration
+/// rule. The operation set is `Insert { id, origin, ch }` and `Delete { target }`; a replica is a
+/// list of nodes whose order is a pure function of the set of inserts it holds.
+///
+/// Integration (RGA): a node is placed right after its origin, skipping the concurrent siblings
+/// whose id is greater. Every node that follows the origin in the sequence is a descendant or a
+/// concurrent sibling with a bigger id, so the rule needs no tree walk and is O(n) per insert.
+namespace fibrine.text
+
+/// One character node.
+@derive(Copy, Eq, Hash, Show)
+pub struct RgaChar {
+    pub id: fibrine.core.OpId
+    pub origin: Option<fibrine.core.OpId>
+    pub ch: u32
+    pub deleted: bool
+}
+
+/// One text operation.
+@derive(Copy, Eq, Hash, Show)
+pub enum TextOp {
+    Insert { id: fibrine.core.OpId, origin: Option<fibrine.core.OpId>, ch: u32 }
+    Delete { target: fibrine.core.OpId }
+}
+
+/// A character-level RGA sequence.
+@derive(Eq, Hash, Show)
+pub struct Rga {
+    pub chars: Vec<RgaChar>
+}
+
+/// An empty sequence.
+pub fn Rga.new() -> Rga {
+    Rga { chars: Vec.new<RgaChar>() }
+}
+
+/// Index of the node with `id`, if the replica holds it.
+pub fn Rga.position(r: Rga, id: fibrine.core.OpId) -> Option<u64> {
+    for i in 0..r.chars.len() {
+        if r.chars[i].id == id { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// Index of `id` in a list of nodes.
+priv fn index_of(chars: [RgaChar], id: fibrine.core.OpId) -> Option<u64> {
+    for i in 0..chars.len() {
+        if chars[i].id == id { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// Canonical order of a set of nodes. Nodes are folded by id (a tombstone wins) and sorted by id
+/// ascending; each node is then placed right after its origin, skipping the siblings with a
+/// greater id. Because an origin's id is always smaller than its node's, placing in id order means
+/// the origin is already placed, so the result depends on the node set alone — never on the order
+/// the nodes arrived.
+priv fn canonical(mut nodes: Vec<RgaChar>) -> Vec<RgaChar> {
+    nodes.sort_by { a, b => a.id.cmp(b.id) }
+    let uniq: Vec<RgaChar> = []
+    for c in nodes {
+        if uniq.len() > 0u64 && uniq[uniq.len() - 1u64].id == c.id {
+            let last: u64 = uniq.len() - 1u64
+            if c.deleted { uniq[last].deleted = true }
+        } else {
+            uniq.push(c)
+        }
+    }
+    let out: Vec<RgaChar> = []
+    for c in uniq {
+        let start: u64 = match c.origin {
+            Option.Some(o) => match index_of(out, o) {
+                Option.Some(i) => i + 1u64,
+                Option.None => 0u64,
+            },
+            Option.None => 0u64,
+        }
+        let idx: u64 = start
+        while idx < out.len() && out[idx].id > c.id {
+            idx += 1u64
+        }
+        // Insert at `idx` without the fallible `Vec.insert`: push, then bubble left.
+        out.push(c)
+        let tail: u64 = out.len() - 1u64
+        let j: u64 = tail
+        while j > idx {
+            out.swap(j, j - 1u64)
+            j -= 1u64
+        }
+    }
+    out
+}
+
+/// Integrate one node into the sequence. Idempotent: a node already present only propagates its
+/// tombstone. Deterministic: the resulting order depends on the node set alone.
+pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
+    let nodes: Vec<RgaChar> = r.chars.clone()
+    nodes.push(c)
+    r.chars = canonical(mut nodes)
+}
+
+/// Apply one operation.
+pub fn Rga.apply(mut r: Rga, op: TextOp) {
+    match op {
+        TextOp.Insert { id, origin, ch } => Rga.integrate(mut r, RgaChar { id: id, origin: origin, ch: ch, deleted: false }),
+        TextOp.Delete { target } => {
+            match Rga.position(r, target) {
+                Option.Some(i) => { r.chars[i].deleted = true },
+                Option.None => (),
+            }
+        },
+    }
+}
+
+/// State-based merge: integrate every node of `other`. Merge is commutative, idempotent and
+/// associative because integration is a pure function of the node set.
+pub fn Rga.merge(a: Rga, other: Rga) -> Rga {
+    let nodes: Vec<RgaChar> = a.chars.clone()
+    for c in other.chars {
+        nodes.push(c)
+    }
+    Rga { chars: canonical(mut nodes) }
+}
+
+/// Number of visible characters.
+pub fn Rga.len(r: Rga) -> u64 {
+    let n: u64 = 0u64
+    for c in r.chars {
+        if !c.deleted { n += 1u64 }
+    }
+    n
+}
+
+/// Whether the sequence has no visible character.
+pub fn Rga.is_empty(r: Rga) -> bool { Rga.len(r) == 0u64 }
+
+/// Append one code point as UTF-8 bytes.
+priv fn push_utf8(mut out: Vec<u8>, cp: u32) {
+    if cp < 0x80u32 {
+        out.push(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push((0xc0u32 | (cp >> 6u32)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push((0xe0u32 | (cp >> 12u32)).to_u8())
+        out.push((0x80u32 | ((cp >> 6u32) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    } else {
+        out.push((0xf0u32 | (cp >> 18u32)).to_u8())
+        out.push((0x80u32 | ((cp >> 12u32) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | ((cp >> 6u32) & 0x3fu32)).to_u8())
+        out.push((0x80u32 | (cp & 0x3fu32)).to_u8())
+    }
+}
+
+/// The visible text.
+pub fn Rga.text(r: Rga) -> str {
+    let bytes: Vec<u8> = []
+    for c in r.chars {
+        if !c.deleted { push_utf8(mut bytes, c.ch) }
+    }
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// A collaborative text replica: the sequence, the replica's agent id, its fibrine.core.Lamport clock and its
+/// local sequence counter.
+@derive(Eq, Hash, Show)
+pub struct TextReplica {
+    pub agent: u32
+    pub clock: fibrine.core.Lamport
+    pub seq: u64
+    pub rga: Rga
+}
+
+/// A fresh replica for `agent`.
+pub fn TextReplica.new(agent: u32) -> TextReplica {
+    TextReplica { agent: agent, clock: fibrine.core.Lamport.new(), seq: 0u64, rga: Rga.new() }
+}
+
+/// The id of the visible character just before visible position `at`, i.e. the origin of an
+/// insert made at `at`.
+pub fn TextReplica.id_before(r: TextReplica, at: u64) -> Option<fibrine.core.OpId> {
+    let seen: u64 = 0u64
+    let last: Option<fibrine.core.OpId> = Option.None
+    for c in r.rga.chars {
+        if !c.deleted {
+            if seen == at { break }
+            last = Option.Some(c.id)
+            seen += 1u64
+        }
+    }
+    last
+}
+
+/// Insert `text` at visible index `at`. Returns the operations to broadcast.
+pub fn TextReplica.insert(mut r: TextReplica, at: u64, text: str) -> Vec<TextOp> {
+    let ops: Vec<TextOp> = []
+    let first: Option<fibrine.core.OpId> = TextReplica.id_before(r, at)
+    let prev: Option<fibrine.core.OpId> = first
+    for cp: u32 in text.chars() {
+        r.clock = fibrine.core.Lamport.tick(mut r.clock)
+        r.seq += 1u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(r.agent, r.clock.time, r.seq)
+        ops.push(TextOp.Insert { id: id, origin: prev, ch: cp })
+        Rga.integrate(mut r.rga, RgaChar { id: id, origin: prev, ch: cp, deleted: false })
+        prev = Option.Some(id)
+    }
+    ops
+}
+
+/// Delete `count` visible characters starting at visible index `at`. Returns the operations to
+/// broadcast.
+pub fn TextReplica.delete(mut r: TextReplica, at: u64, count: u64) -> Vec<TextOp> {
+    let ops: Vec<TextOp> = []
+    let seen: u64 = 0u64
+    let idx: u64 = 0u64
+    while idx < r.rga.chars.len() && ops.len() < count {
+        let c: RgaChar = r.rga.chars[idx]
+        if !c.deleted {
+            if seen >= at {
+                r.rga.chars[idx].deleted = true
+                ops.push(TextOp.Delete { target: c.id })
+            }
+            seen += 1u64
+        }
+        idx += 1u64
+    }
+    ops
+}
+
+/// Apply one remote operation, advancing the fibrine.core.Lamport clock past it.
+pub fn TextReplica.apply_op(mut r: TextReplica, op: TextOp) {
+    match op {
+        TextOp.Insert { id, origin, ch } => {
+            r.clock = fibrine.core.Lamport.observe(mut r.clock, id.time)
+            Rga.integrate(mut r.rga, RgaChar { id: id, origin: origin, ch: ch, deleted: false })
+        },
+        TextOp.Delete { target } => {
+            Rga.apply(mut r.rga, op)
+            r.clock = fibrine.core.Lamport.observe(mut r.clock, target.time)
+        },
+    }
+}
+
+/// Apply a batch of remote operations.
+pub fn TextReplica.apply(mut r: TextReplica, ops: Vec<TextOp>) {
+    for op in ops {
+        TextReplica.apply_op(mut r, op)
+    }
+}
+
+/// State-based merge from another replica's sequence.
+pub fn TextReplica.merge_from(mut r: TextReplica, other: Rga) {
+    r.rga = Rga.merge(Rga { chars: r.rga.chars.clone() }, other)
+}
+
+/// The replica's visible text.
+pub fn TextReplica.text(r: TextReplica) -> str {
+    Rga.text(r.rga)
+}
+
+/// Number of visible characters.
+pub fn TextReplica.len(r: TextReplica) -> u64 {
+    Rga.len(r.rga)
+}

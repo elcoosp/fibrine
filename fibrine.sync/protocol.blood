@@ -1,0 +1,48 @@
+/// fibrine.sync — the sync protocol: a peer summarises its log with a Merkle index, the other
+/// answers with the operations the summary lacks (ranges from `reconcile`), and the receiver
+/// absorbs them. Delivery may drop, duplicate or reorder messages freely: `absorb` is idempotent
+/// and the next pull recomputes the missing ranges from scratch.
+namespace fibrine.sync
+
+/// One sync message: the sender's state vector and the operations it sends.
+@derive(Eq, Hash, Show)
+pub struct SyncMessage {
+    pub from_state: StateVector
+    pub ops: Vec<OpRecord>
+}
+
+/// An empty message (nothing to send).
+pub fn SyncMessage.empty() -> SyncMessage {
+    SyncMessage { from_state: StateVector.new(), ops: Vec.new<OpRecord>() }
+}
+
+/// What `sender` sends to a peer holding `peer_index`: exactly the operations the peer's Merkle
+/// roots say it lacks.
+pub fn pull(sender: OpLog, peer_index: MerkleIndex) -> SyncMessage {
+    let plan: Vec<OpRange> = reconcile(MerkleIndex.from_log(sender), peer_index)
+    SyncMessage {
+        from_state: OpLog.state_vector(sender),
+        ops: take_ranges(sender, plan),
+    }
+}
+
+/// Absorb a message into a log. Idempotent: an operation already present is ignored.
+pub fn absorb(mut log: OpLog, msg: SyncMessage) {
+    for r in msg.ops {
+        OpLog.append(mut log, r.id, r.payload.clone())
+    }
+}
+
+/// One anti-entropy round between two peers: each sends the other what its summary lacks.
+pub fn sync_round(mut a: OpLog, mut b: OpLog) -> Vec<u64> {
+    let to_b: SyncMessage = pull(a, MerkleIndex.from_log(b))
+    let to_a: SyncMessage = pull(b, MerkleIndex.from_log(a))
+    absorb(mut b, to_b)
+    absorb(mut a, to_a)
+    [to_a.ops.len(), to_b.ops.len()]
+}
+
+/// Whether two logs hold the same set of operations.
+pub fn logs_equal(a: OpLog, b: OpLog) -> bool {
+    a == b
+}

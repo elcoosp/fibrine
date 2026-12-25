@@ -1,0 +1,90 @@
+/// fibrine.core — PN-counter.
+///
+/// One increment and one decrement total per replica; merging takes the component-wise maximum,
+/// which is a semilattice join. The value is `sum(inc) - sum(dec)`.
+namespace fibrine.core
+
+/// One replica's share of a PN-counter.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct PnEntry {
+    pub agent: u32
+    pub inc: u64
+    pub dec: u64
+}
+
+/// A positive-negative counter.
+@derive(Eq, Hash, Show)
+pub struct PnCounter {
+    pub entries: Vec<PnEntry>
+}
+
+/// A counter at zero.
+pub fn PnCounter.new() -> PnCounter {
+    PnCounter { entries: Vec.new<PnEntry>() }
+}
+
+/// `agent`'s entry, or a zero entry when it has never written.
+pub fn PnCounter.entry(c: PnCounter, agent: u32) -> PnEntry {
+    for e in c.entries {
+        if e.agent == agent { return e }
+    }
+    PnEntry { agent: agent, inc: 0u64, dec: 0u64 }
+}
+
+/// Add `n` to `agent`'s increments.
+pub fn PnCounter.inc(mut c: PnCounter, agent: u32, n: u64) {
+    let cur: PnEntry = PnCounter.entry(c, agent)
+    let next: PnEntry = PnEntry { agent: agent, inc: cur.inc + n, dec: cur.dec }
+    PnCounter.put(mut c, next)
+}
+
+/// Add `n` to `agent`'s decrements.
+pub fn PnCounter.dec(mut c: PnCounter, agent: u32, n: u64) {
+    let cur: PnEntry = PnCounter.entry(c, agent)
+    let next: PnEntry = PnEntry { agent: agent, inc: cur.inc, dec: cur.dec + n }
+    PnCounter.put(mut c, next)
+}
+
+/// Insert or replace `e`'s replica entry.
+pub fn PnCounter.put(mut c: PnCounter, e: PnEntry) {
+    let found: bool = false
+    for i in 0..c.entries.len() {
+        if c.entries[i].agent == e.agent {
+            c.entries[i] = e
+            found = true
+        }
+    }
+    if !found { c.entries.push(e) }
+    c.entries.sort_by { a, b => a.agent.cmp(b.agent) }
+}
+
+/// The counter's value: increments minus decrements, signed.
+pub fn PnCounter.value(c: PnCounter) -> i64 {
+    let inc: u64 = 0u64
+    let dec: u64 = 0u64
+    for e in c.entries {
+        inc += e.inc
+        dec += e.dec
+    }
+    inc.to_i64() - dec.to_i64()
+}
+
+/// Pure merge: per replica, the greater of each total. The entries come out sorted by agent so
+/// two replicas that have seen the same updates hold byte-identical state.
+pub fn PnCounter.merge(a: PnCounter, b: PnCounter) -> PnCounter {
+    let agents: Vec<u32> = []
+    for e in a.entries { if !agents.contains(e.agent) { agents.push(e.agent) } }
+    for e in b.entries { if !agents.contains(e.agent) { agents.push(e.agent) } }
+    agents.sort()
+    let out: Vec<PnEntry> = []
+    for agent in agents {
+        let ea: PnEntry = PnCounter.entry(a, agent)
+        let eb: PnEntry = PnCounter.entry(b, agent)
+        out.push(PnEntry {
+            agent: agent,
+            inc: if ea.inc > eb.inc { ea.inc } else { eb.inc },
+            dec: if ea.dec > eb.dec { ea.dec } else { eb.dec },
+        })
+    }
+    PnCounter { entries: out }
+}

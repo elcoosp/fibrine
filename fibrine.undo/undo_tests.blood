@@ -1,0 +1,41 @@
+namespace fibrine.undo
+
+test "undo: an insert is undone and redone locally" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "hello")
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in ops {
+        match op { fibrine.text.TextOp.Insert { id, .. } => ids.push(id), _ => () }
+    }
+    UndoStack.record(mut s, UndoGroup { inserts: ids, deletes: Vec.new<fibrine.core.OpId>() })
+    assert fibrine.text.TextReplica.text(r) == "hello"
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == ""
+    let _t2: Vec<fibrine.core.OpId> = UndoStack.redo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == "hello"
+}
+
+test "undo: a delete is undone by restoring the characters" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "abcdef")
+    let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 2u64, 2u64)
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in dels {
+        match op { fibrine.text.TextOp.Delete { target } => ids.push(target), _ => () }
+    }
+    UndoStack.record(mut s, UndoGroup { inserts: Vec.new<fibrine.core.OpId>(), deletes: ids })
+    assert fibrine.text.TextReplica.text(r) == "abef"
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == "abcdef"
+}
+
+test "undo: an empty stack ignores undo and redo" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    assert !UndoStack.can_undo(s)
+    assert !UndoStack.can_redo(s)
+    let touched: Vec<fibrine.core.OpId> = UndoStack.undo(mut s, mut r)
+    assert touched.len() == 0u64
+}
