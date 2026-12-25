@@ -13,6 +13,8 @@ Package {
     deps: [
         Dep { name: "fibrine.core" }
         Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.sync" }
+        Dep { name: "fibrine.store" }
         Dep { name: "verify", source: .Blood }
     ]
 }

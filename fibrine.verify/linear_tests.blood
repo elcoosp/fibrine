@@ -1,0 +1,36 @@
+namespace fibrine.verify
+
+// Linearizability of the fibrine.sync protocol: the histories are built by running the real
+// `OpLog` append, `sync_round`, `pull` and `absorb` implementations, then checked against the
+// sequential set-union model. A pass is `Proof.Proved`.
+
+test "linearizability proof: sync protocol appends, sync rounds and absorbs" {
+    let sp = verify.spec<LogModel, u64, LogOp>(LogModel {})
+    let p: verify.Proof<verify.Call<LogOp>> = sp.try_linearizable(protocol_history(), .{ name: "sync-protocol-linear" })
+    if p is verify.Proof.Proved { stats: verify.ProofStats.Linear { calls, configs, keys } } {
+        assert calls == 8u64 && keys == 1u32 && configs >= 8u64
+    } else {
+        assert false
+    }
+    verify.spec<LogModel, u64, LogOp>(LogModel {}).linearizable(protocol_history(), .{ name: "sync-protocol-linear" })
+}
+
+test "linearizability proof: absorb is idempotent and converged peers sync trivially" {
+    let sp = verify.spec<LogModel, u64, LogOp>(LogModel {})
+    let p: verify.Proof<verify.Call<LogOp>> = sp.try_linearizable(idempotent_history(), .{ name: "sync-idempotent-linear" })
+    if p is verify.Proof.Proved { stats: verify.ProofStats.Linear { calls, configs, keys } } {
+        assert calls == 6u64 && keys == 1u32 && configs >= 6u64
+    } else {
+        assert false
+    }
+    verify.spec<LogModel, u64, LogOp>(LogModel {}).linearizable(idempotent_history(), .{ name: "sync-idempotent-linear" })
+}
+
+test "linearizability: a model that drops an absorbed op is violated" {
+    let h: Vec<verify.Call<LogOp>> = [
+        verify.Call.completed<LogOp>(0u16, 0u64, 10u64, 0u64, LogOp.Append { id: 0u8 }),
+        verify.Call.completed<LogOp>(1u16, 11u64, 15u64, 0u64, LogOp.Absorb { ops: 2u64, ret: 1u64 }),
+    ]
+    let p: verify.Proof<verify.Call<LogOp>> = verify.spec<LogModel, u64, LogOp>(LogModel {}).try_linearizable(h, .{ name: "sync-stale-absorb" })
+    assert p is verify.Proof.Violated { .. }
+}
