@@ -317,7 +317,7 @@ priv fn gen_rga(mut t: std.Tape) -> fibrine.text.Rga {
             })
         }
     }
-    fibrine.text.Rga { chars: chars }
+    fibrine.text.Rga { chars: chars, tombstones: Vec.new<fibrine.core.OpId>() }
 }
 
 priv fn gen_rga_pair(mut t: std.Tape) -> RgaPair {
@@ -369,7 +369,7 @@ priv fn naive_rga_merge(a: fibrine.text.Rga, b: fibrine.text.Rga) -> fibrine.tex
             k -= 1u64
         }
     }
-    fibrine.text.Rga { chars: out }
+    fibrine.text.Rga { chars: out, tombstones: Vec.new<fibrine.core.OpId>() }
 }
 
 priv fn fast_rga_merge(pair: RgaPair) -> fibrine.text.Rga {
@@ -403,10 +403,10 @@ test "differential: Rga.merge on deterministic small cases" {
         id: rga_node_id(1u64), origin: Option.Some { value: rga_node_id(0u64) }, ch: 98u32, deleted: true,
     }
     let empty: fibrine.text.Rga = fibrine.text.Rga.new()
-    let one: fibrine.text.Rga = fibrine.text.Rga { chars: [n0] }
-    let left: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n1] }
-    let right: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n2] }
-    let dead: fibrine.text.Rga = fibrine.text.Rga { chars: [n1_dead] }
+    let one: fibrine.text.Rga = fibrine.text.Rga { chars: [n0], tombstones: Vec.new<fibrine.core.OpId>() }
+    let left: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n1], tombstones: Vec.new<fibrine.core.OpId>() }
+    let right: fibrine.text.Rga = fibrine.text.Rga { chars: [n0, n2], tombstones: Vec.new<fibrine.core.OpId>() }
+    let dead: fibrine.text.Rga = fibrine.text.Rga { chars: [n1_dead], tombstones: Vec.new<fibrine.core.OpId>() }
     let pairs: Vec<(fibrine.text.Rga, fibrine.text.Rga)> = [
         (empty.clone(), empty.clone()),
         (one.clone(), empty.clone()),

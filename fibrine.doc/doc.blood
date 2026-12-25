@@ -131,7 +131,7 @@ pub fn DocMap.get_text(m: DocMap, key: str) -> Option<fibrine.text.Rga> {
 /// (the caller already compared the entry stamps).
 pub fn merge_value(a: Value, b: Value) -> Value {
     match (a, b) {
-        (Value.Text { rga }, Value.Text { rga: rga_b }) => Value.Text { rga: fibrine.text.Rga.merge(fibrine.text.Rga { chars: rga.chars.clone() }, rga_b) },
+        (Value.Text { rga }, Value.Text { rga: rga_b }) => Value.Text { rga: fibrine.text.Rga.merge(fibrine.text.Rga.duplicate(rga), rga_b) },
         (Value.Map { map }, Value.Map { map: map_b }) => Value.Map { map: DocMap.merge(DocMap { entries: map.entries.clone() }, map_b) },
         (_, other) => other.clone(),
     }

@@ -37,11 +37,34 @@ pub enum FugueOp {
 @derive(Eq, Hash, Show)
 pub struct Fugue {
     pub chars: Vec<FugueChar>
+    /// Ids deleted before their node arrived. Kept sorted; a node whose id is here is born dead.
+    pub tombstones: Vec<fibrine.core.OpId>
 }
 
 /// An empty sequence.
 pub fn Fugue.new() -> Fugue {
-    Fugue { chars: Vec.new<FugueChar>() }
+    Fugue { chars: Vec.new<FugueChar>(), tombstones: Vec.new<fibrine.core.OpId>() }
+}
+
+/// An owned copy of `f` (all fields cloned).
+pub fn Fugue.duplicate(f: Fugue) -> Fugue {
+    Fugue { chars: f.chars.clone(), tombstones: f.tombstones.clone() }
+}
+
+/// Whether `id` is in a tombstone list.
+priv fn fugue_has_tombstone(tombstones: [fibrine.core.OpId], id: fibrine.core.OpId) -> bool {
+    for t in tombstones {
+        if t == id { return true }
+    }
+    false
+}
+
+/// Record a delete for `id`, sorted and deduplicated.
+priv fn fugue_add_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.core.OpId) {
+    if !tombstones.contains(id) {
+        tombstones.push(id)
+        tombstones.sort()
+    }
 }
 
 priv fn fugue_index_of(nodes: [FugueChar], id: fibrine.core.OpId) -> Option<u64> {
@@ -53,7 +76,7 @@ priv fn fugue_index_of(nodes: [FugueChar], id: fibrine.core.OpId) -> Option<u64>
 
 /// Canonical order of a set of nodes: fold by id, derive the tree, traverse left children, node,
 /// right children — siblings by id descending.
-priv fn fugue_canonical(mut nodes: Vec<FugueChar>) -> Vec<FugueChar> {
+priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpId]) -> Vec<FugueChar> {
     nodes.sort_by { a, b => b.id.cmp(a.id) }
     let uniq: Vec<FugueChar> = []
     for c in nodes {
@@ -63,6 +86,9 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>) -> Vec<FugueChar> {
         } else {
             uniq.push(c)
         }
+    }
+    for i in 0..uniq.len() {
+        if fugue_has_tombstone(tombstones, uniq[i].id) { uniq[i].deleted = true }
     }
     let n: u64 = uniq.len()
     let roots: Vec<u64> = []
@@ -131,7 +157,8 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>) -> Vec<FugueChar> {
 pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
     let nodes: Vec<FugueChar> = f.chars.clone()
     nodes.push(c)
-    f.chars = fugue_canonical(mut nodes)
+    let tombs: Vec<fibrine.core.OpId> = f.tombstones.clone()
+    f.chars = fugue_canonical(mut nodes, tombs)
 }
 
 /// Apply one operation.
@@ -143,6 +170,7 @@ pub fn Fugue.apply(mut f: Fugue, op: FugueOp) {
                 Option.Some(i) => { f.chars[i].deleted = true },
                 Option.None => (),
             }
+            fugue_add_tombstone(mut f.tombstones, target)
         },
     }
 }
@@ -151,7 +179,10 @@ pub fn Fugue.apply(mut f: Fugue, op: FugueOp) {
 pub fn Fugue.merge(a: Fugue, other: Fugue) -> Fugue {
     let nodes: Vec<FugueChar> = a.chars.clone()
     for c in other.chars { nodes.push(c) }
-    Fugue { chars: fugue_canonical(mut nodes) }
+    let tombs: Vec<fibrine.core.OpId> = []
+    for t in a.tombstones { fugue_add_tombstone(mut tombs, t) }
+    for t in other.tombstones { fugue_add_tombstone(mut tombs, t) }
+    Fugue { chars: fugue_canonical(mut nodes, tombs), tombstones: tombs }
 }
 
 /// Number of visible characters.
@@ -277,7 +308,7 @@ pub fn FugueReplica.apply(mut r: FugueReplica, ops: Vec<FugueOp>) {
 
 /// State-based merge from another replica's sequence.
 pub fn FugueReplica.merge_from(mut r: FugueReplica, other: Fugue) {
-    r.fugue = Fugue.merge(Fugue { chars: r.fugue.chars.clone() }, other)
+    r.fugue = Fugue.merge(Fugue.duplicate(r.fugue), other)
 }
 
 /// The replica's visible text.

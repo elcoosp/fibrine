@@ -66,3 +66,14 @@ test "rga: state merge is order independent on concurrent replicas" {
     let _ = oa
     assert TextReplica.text(a) == TextReplica.text(b)
 }
+
+test "rga: a delete delivered before its insert still tombstones the character" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "hi")
+    let del: Vec<TextOp> = TextReplica.delete(mut a, 0u64, 1u64)
+    let b: TextReplica = TextReplica.new(2u32)
+    TextReplica.apply(mut b, del.clone())
+    TextReplica.apply(mut b, ops.clone())
+    assert TextReplica.text(a.clone()) == "i"
+    assert TextReplica.text(b.clone()) == TextReplica.text(a.clone())
+}

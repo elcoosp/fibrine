@@ -190,3 +190,14 @@ test "fugue: a long document survives many edits" {
     let _d: Vec<FugueOp> = FugueReplica.delete(mut a, 10u64, 10u64)
     assert FugueReplica.len(a) == 10u64
 }
+
+test "fugue: a delete delivered before its insert still tombstones the character" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "hi")
+    let del: Vec<FugueOp> = FugueReplica.delete(mut a, 0u64, 1u64)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    FugueReplica.apply(mut b, del.clone())
+    FugueReplica.apply(mut b, ops.clone())
+    assert FugueReplica.text(a.clone()) == "i"
+    assert FugueReplica.text(b.clone()) == FugueReplica.text(a.clone())
+}
