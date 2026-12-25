@@ -1,0 +1,14 @@
+/// fibrine.wasm — browser/wasm32 demonstration of the fibrine CRDT library.
+Package {
+    name: "fibrine.wasm"
+    version: "0.1.0"
+    entry: "fibrine.wasm.main"
+    caps: [.Stdio]
+    test_caps: [.Stdio]
+    ffi: Ffi { symbols: ["fibrine_demo_run"] }
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.doc" }
+    ]
+}

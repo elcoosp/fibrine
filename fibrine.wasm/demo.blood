@@ -1,0 +1,54 @@
+/// Two replicas edit the same document concurrently, exchange operations, and converge.
+namespace fibrine.wasm
+
+/// Run the collaborative-document demonstration and report whether both replicas converged.
+pub fn converge_demo() -> bool {
+    let alice: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let bob: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let seed: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut alice, 0u64, "fibrine")
+    fibrine.text.FugueReplica.apply(mut bob, seed)
+    let from_alice: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut alice, 7u64, " CRDT")
+    let from_bob: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut bob, 0u64, "The ")
+    fibrine.text.FugueReplica.apply(mut bob, from_alice)
+    fibrine.text.FugueReplica.apply(mut alice, from_bob)
+    fibrine.text.FugueReplica.text(alice) == fibrine.text.FugueReplica.text(bob)
+}
+
+/// The demo's merged document text.
+pub fn demo_text() -> str {
+    let alice: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let bob: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let seed: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut alice, 0u64, "fibrine")
+    fibrine.text.FugueReplica.apply(mut bob, seed)
+    let from_alice: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut alice, 7u64, " CRDT")
+    let from_bob: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut bob, 0u64, "The ")
+    fibrine.text.FugueReplica.apply(mut bob, from_alice)
+    fibrine.text.FugueReplica.apply(mut alice, from_bob)
+    fibrine.text.FugueReplica.text(alice)
+}
+
+/// Browser host entry: 0 when the replicas converge, 1 otherwise.
+@export("fibrine_demo_run") pub fn demo_run() -> u32 {
+    if converge_demo() { 0u32 } else { 1u32 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let ok: bool = converge_demo()
+    let merged: str = demo_text()
+    try {
+        if ok {
+            std.sys.Stdio.write_out("fibrine.wasm: converged: ") ?
+            std.sys.Stdio.write_out(merged) ?
+            std.sys.Stdio.write_out("\n") ?
+        } else {
+            std.sys.Stdio.write_out("fibrine.wasm: diverged\n") ?
+        }
+    } catch { std.sys.IoError { .. } => return 1u8 }
+    if ok { 0u8 } else { 1u8 }
+}
+
+test "wasm demo: two replicas converge after concurrent edits" {
+    assert converge_demo()
+    assert demo_text() == "The fibrine CRDT"
+    assert demo_run() == 0u32
+}
