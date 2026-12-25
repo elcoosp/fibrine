@@ -47,11 +47,13 @@ arrival order) before any of them reached a test.
 ```
 fibrine.core      LWW-register, MV-register, add-wins OR-Set, PN-counter, LWW-map, Lamport clocks
 fibrine.text      RGA sequence: per-character nodes, stable positions, tombstones, state merge
+fibrine.richtext  Peritext-style marks (bold, italic, link, comment) on an RGA sequence
 fibrine.doc       collaborative document: LWW scalars, recursive nested maps, collaborative text
 fibrine.sync      state vector, Merkle range reconciliation (pkg/merkle), sync protocol
 fibrine.undo      local-aware undo/redo over text edits
 fibrine.store     columnar (SoA) op-log encoding, content-addressed by BLAKE3
-fibrine.verify    convergence models + exhaustive proofs (pkg/verify)
+fibrine.verify    convergence models, linearizability, differential tests, mutation gate
+fibrine.obs       deterministic merge workload + throughput bench
 ```
 
 Dependency direction is strictly downward: `core` depends on nothing, `text` on `core`, `doc` on
@@ -135,6 +137,17 @@ restores the deleted ones; redo re-applies. Remote edits are untouched: undo is 
 | `LWW-map` | 2 keys, 2 times | `Proof.Proved` |
 | `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
 | `Fugue text` | 4 nodes (root, right child, left child, anchored child), deletes, merges | `Proof.Proved` |
+| `rich-text marks` | 3 text nodes + 1 mark op, deletes, merges | `Proof.Proved` |
+
+Beyond convergence, `fibrine.verify` holds:
+
+- **Linearizability** (`verify.Spec.linearizable`): the sync protocol's `append`, `absorb` and
+  `sync_round` histories are linearizable against a set-union specification; a stale-absorb model
+  is a negative control and is reported `Violated`.
+- **Differential** (`verify.compare`): the store codec, `missing_ops` and `Rga.merge` are compared
+  against naive reference oracles on seeded random inputs.
+- **Mutation gate**: a deliberately non-commutative LWW model must come back `Proof.Violated`.
+- **Seeded adversarial/fuzz suites** in every package (`*_fuzz_tests.blood`).
 
 Run them: `blood test fibrine.verify`. A regression in any merge law fails with the shortest
 witness (`addA 0/0, addA 1/0, removeA 0`, …).

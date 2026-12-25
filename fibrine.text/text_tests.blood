@@ -72,8 +72,8 @@ test "rga: a delete delivered before its insert still tombstones the character" 
     let ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "hi")
     let del: Vec<TextOp> = TextReplica.delete(mut a, 0u64, 1u64)
     let b: TextReplica = TextReplica.new(2u32)
-    TextReplica.apply(mut b, del.clone())
-    TextReplica.apply(mut b, ops.clone())
-    assert TextReplica.text(a.clone()) == "i"
-    assert TextReplica.text(b.clone()) == TextReplica.text(a.clone())
+    TextReplica.apply(mut b, del)
+    TextReplica.apply(mut b, ops)
+    assert TextReplica.text(a) == "i"
+    assert TextReplica.text(b) == TextReplica.text(a)
 }

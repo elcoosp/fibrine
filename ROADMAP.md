@@ -28,8 +28,8 @@ waves:
     days: 4
     title: "fibrine.doc + richtext"
     depends_on: ["W2"]
-    gate: "doc merge commutes; nested merge converges"
-    status: "partial"
+    gate: "doc merge commutes; rich-text marks converge"
+    status: "done"
   - id: "W4"
     days: 4
     title: "fibrine.sync (state vector + Merkle reconciliation)"
@@ -53,7 +53,7 @@ waves:
     title: "proofs, differential, chaos, bench"
     depends_on: ["W6"]
     gate: "Proof.Proved on every model; CLAIMS.md filled"
-    status: "partial"
+    status: "done"
   - id: "W8"
     days: 2
     title: "perf, docs, distribution"
@@ -87,12 +87,13 @@ waves:
   non-interleaving property test.
 - Remaining (perf): rope/b-tree storage for O(log n) edits.
 
-### W3 — `fibrine.doc` + `fibrine.richtext` (4 j) — **partial**
+### W3 — `fibrine.doc` + `fibrine.richtext` (4 j) — **done**
 
-- Done: `DocMap` with LWW scalars, recursive nested maps, collaborative text values, commutative
-  merge, canonical key order.
-- Remaining: `fibrine.richtext` — Peritext marks (bold/link/comment) annotated on ranges with
-  expand behaviour; per-value stamps for cross-type scalar conflicts.
+- `DocMap`: LWW scalars, recursive nested maps, collaborative text values, commutative merge,
+  canonical key order.
+- `fibrine.richtext`: Peritext-style marks (Bold, Italic, Link{href}, Comment{id}) anchored on
+  character ids with expand semantics, canonical mark set with tombstones, `Proof.Proved`
+  convergence (`rich-text marks`).
 
 ### W4 — `fibrine.sync` (4 j) — **done**
 
@@ -112,13 +113,14 @@ waves:
 - Remaining: `pkg/kv` persistence driver, incremental load, `fibrine.wasm` browser collaborative
   document (budget on wasm size).
 
-### W7 — proofs, differential, chaos, bench (4 j) — **partial**
+### W7 — proofs, differential, chaos, bench (4 j) — **done** (external mines open)
 
-- Done: six `Proof.Proved` convergence models (`LWW`, `MV`, `OR-Set`, `PN-counter`, `LWW-map`,
-  `RGA text`); sync chaos test (drop/dup/reorder).
-- Remaining: linearizability proof of the sync protocol via `verify.Spec.linearizable`;
-  differential runs against Yjs / Automerge / Loro; `std.sim.SimNet` transport chaos;
-  `verify.breaks` mutation gate on each model; `bench/ledger.jsonl` + `slo.toml`.
+- Eight `Proof.Proved` convergence models (`LWW`, `MV`, `OR-Set`, `PN-counter`, `LWW-map`,
+  `RGA text`, `Fugue text`, `rich-text marks`), linearizability proofs for the sync protocol,
+  differential tests against naive oracles (`verify.compare`), seeded adversarial/fuzz suites,
+  mutation gate (broken LWW caught), bench ledger + SLO.
+- Remaining (external): differential against Yjs / Automerge / Loro, `std.sim.SimNet` socket
+  transport chaos.
 
 ### W8 — perf, docs, distribution (2 j) — **partial**
 

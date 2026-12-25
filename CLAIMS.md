@@ -20,7 +20,10 @@ Every claim below names where it is checked. A claim without a check is not made
 | End-to-end: two Fugue replicas converge after Merkle sync of their ops, and after a columnar store round-trip | `fibrine.sync` / `fibrine.store` e2e tests | tested |
 | Fugue non-interleaving over 200 random seeds | `blood test --seeds 0:200 -k 'non-interleaving holds for random' fibrine.text` | tested |
 | No `unsafe`, no FFI, no GC in library packages | `caps: []` in every `package.blood`; zero `unsafe` in sources | inspected |
-| Linearizability of the sync protocol | — | **not claimed yet** (W7 open) |
+| Linearizability of the sync protocol (append, absorb, sync_round) | `fibrine.verify` linearizability proofs | proven |
+| Rich-text marks (Peritext-style, expand) merge laws + convergence | `fibrine.verify`: `rich-text marks` | proven |
+| Differential: store codec, `missing_ops`, `Rga.merge` agree with naive oracles | `fibrine.verify` differential tests | tested |
+| Adversarial: malformed store inputs, reversed/duplicate/dropped delivery, delete-before-insert, out-of-range positions | seeded fuzz + regression tests | tested |
 | OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
 | A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |
 

@@ -27,6 +27,7 @@ A working, compiling example lives in [`examples/quickstart`](examples/quickstar
 |---|---|
 | `fibrine.core` | `Lww`, `Mv`, `OrSet` (add-wins), `PnCounter`, `LwwMap`, `Lamport`, `OpId`, `Stamp` |
 | `fibrine.text` | `Fugue` (maximal non-interleaving) and `Rga` sequences, replicas, ops, stable positions, tombstones, state merge |
+| `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) with expand semantics |
 | `fibrine.doc` | `DocMap`: LWW scalars, recursive nested maps, collaborative text values |
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round` |
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
@@ -58,6 +59,8 @@ a_got_b && b_got_a  =>  a == b        // converges
 | LWW-map | `Proof.Proved` |
 | RGA text sequence | `Proof.Proved` |
 | Fugue text sequence | `Proof.Proved` |
+| rich-text marks | `Proof.Proved` |
+| sync protocol linearizability | `Proof.Proved` |
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
