@@ -1,0 +1,127 @@
+namespace fibrine.text
+
+/// Deterministic 64-bit LCG (wrap-around) for seeded random edits.
+@overflow(wrap)
+priv fn perf_lcg(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Append single characters at the visible end until `n` visible characters.
+priv fn fugue_append_to(n: u64) -> u64 {
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let _seed: Vec<FugueOp> = FugueReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    while FugueReplica.len(r) < n {
+        let at: u64 = FugueReplica.len(r)
+        let _o: Vec<FugueOp> = FugueReplica.insert(mut r, at, "x")
+    }
+    FugueReplica.len(r)
+}
+
+/// Prepend single characters until `n` visible characters.
+priv fn fugue_prepend_to(n: u64) -> u64 {
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let _seed: Vec<FugueOp> = FugueReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    while FugueReplica.len(r) < n {
+        let _o: Vec<FugueOp> = FugueReplica.insert(mut r, 0u64, "x")
+    }
+    FugueReplica.len(r)
+}
+
+/// `edits` seeded random single-character inserts spread across a document of `n` characters.
+priv fn fugue_random_edits(n: u64, edits: u64, seed: u64) -> u64 {
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let _seed: Vec<FugueOp> = FugueReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    let st: u64 = seed
+    let i: u64 = 0u64
+    while i < edits {
+        st = perf_lcg(st)
+        let at: u64 = if n <= 1u64 { 0u64 } else { (st >> 33u64) % (FugueReplica.len(r) + 1u64) }
+        let _o: Vec<FugueOp> = FugueReplica.insert(mut r, at, "x")
+        i += 1u64
+    }
+    FugueReplica.len(r)
+}
+
+test "perf: fugue append cost at 100, 500 and 1000 visible characters" {
+    let n1: u64 = 100u64
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = fugue_append_to(n1)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("fugue append n=${l1} ns=${d1}")
+    let n2: u64 = 500u64
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = fugue_append_to(n2)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("fugue append n=${l2} ns=${d2}")
+    let n3: u64 = 1000u64
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = fugue_append_to(n3)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("fugue append n=${l3} ns=${d3}")
+    assert l1 == n1 && l2 == n2 && l3 == n3
+}
+
+test "perf: fugue prepend cost at 100, 500 and 1000 visible characters" {
+    let n1: u64 = 100u64
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = fugue_prepend_to(n1)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("fugue prepend n=${l1} ns=${d1}")
+    let n2: u64 = 500u64
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = fugue_prepend_to(n2)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("fugue prepend n=${l2} ns=${d2}")
+    let n3: u64 = 1000u64
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = fugue_prepend_to(n3)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("fugue prepend n=${l3} ns=${d3}")
+    assert l1 == n1 && l2 == n2 && l3 == n3
+}
+
+test "perf: fugue random mid-document edit cost" {
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = fugue_random_edits(100u64, 100u64, 7u64)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("fugue random n=${l1} ns=${d1}")
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = fugue_random_edits(500u64, 500u64, 11u64)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("fugue random n=${l2} ns=${d2}")
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = fugue_random_edits(1000u64, 1000u64, 13u64)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("fugue random n=${l3} ns=${d3}")
+    assert l1 >= 100u64 && l2 >= 500u64 && l3 >= 1000u64
+}
+
+/// Check the incremental order equals a full canonical rebuild, and the text matches it.
+priv fn perf_check_canonical(r: FugueReplica) {
+    let rebuilt: Fugue = Fugue.merge(Fugue.new(), r.fugue)
+    assert rebuilt == r.fugue
+    assert Fugue.text(rebuilt) == FugueReplica.text(r)
+}
+
+test "perf: incremental fugue order equals a full canonical rebuild (seeded random edits)" (seed: u64) {
+    let st: u64 = perf_lcg(seed + 1u64)
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let _seed: Vec<FugueOp> = FugueReplica.insert(mut r, 0u64, "abcdefghijkl")
+    perf_check_canonical(r)
+    let s: u64 = st
+    for i in 0..40u64 {
+        s = perf_lcg(s)
+        let kind: u64 = (s >> 33u64) % 4u64
+        let len: u64 = FugueReplica.len(r)
+        if kind == 0u64 && len > 2u64 {
+            let at: u64 = (s >> 41u64) % len
+            let _d: Vec<FugueOp> = FugueReplica.delete(mut r, at, 1u64)
+        } else {
+            let at: u64 = if len == 0u64 { 0u64 } else { (s >> 41u64) % (len + 1u64) }
+            let blk: str = if kind == 1u64 { "xy" } else if kind == 2u64 { "q" } else { "Z" }
+            let _o: Vec<FugueOp> = FugueReplica.insert(mut r, at, blk)
+        }
+        perf_check_canonical(r)
+    }
+    assert FugueReplica.len(r) > 0u64
+}

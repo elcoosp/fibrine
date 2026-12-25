@@ -30,3 +30,38 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock } {
     } catch { std.sys.IoError { .. } => return 1u8 }
     0u8
 }
+
+
+/// Append single characters to a FugueReplica until `n` visible characters; returns the visible
+/// length (a deterministic checksum of the workload).
+pub fn fugue_append_workload(n: u64) -> u64 {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let _seed: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    while fibrine.text.FugueReplica.len(r) < n {
+        let at: u64 = fibrine.text.FugueReplica.len(r)
+        let _o: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, "x")
+    }
+    fibrine.text.FugueReplica.len(r)
+}
+
+/// Deterministic 64-bit LCG (wrap-around) for the random-edit workload.
+@overflow(wrap)
+priv fn bench_lcg(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Insert `edits` seeded random single characters into a document grown to `n` characters;
+/// returns the visible length.
+pub fn fugue_edit_workload(n: u64, edits: u64, seed: u64) -> u64 {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let _seed: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    let st: u64 = seed
+    let i: u64 = 0u64
+    while i < edits {
+        st = bench_lcg(st)
+        let at: u64 = if fibrine.text.FugueReplica.len(r) <= 1u64 { 0u64 } else { (st >> 33u64) % (fibrine.text.FugueReplica.len(r) + 1u64) }
+        let _o: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, "x")
+        i += 1u64
+    }
+    fibrine.text.FugueReplica.len(r)
+}
