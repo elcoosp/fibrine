@@ -28,6 +28,7 @@ root cause is fixed and the proof re-runs.
 | G3 Peritext marks | W3 | open | not started |
 | G4 Merkle sync converges | W4 | green | `fibrine.sync` tests |
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
+| G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
 | G6 wasm build | W6 | blocked | `blood build --target wasm32` reaches wasm-ld; host LLD 22 rejects LLVM 23 bitcode (`brew install lld@23` needed) |

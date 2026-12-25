@@ -32,6 +32,7 @@ A working, compiling example lives in [`examples/quickstart`](examples/quickstar
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
 | `fibrine.store` | columnar (SoA) op-log encoding, BLAKE3 content address |
 | `fibrine.verify` | convergence models + exhaustive proofs (`pkg/verify`) |
+| `fibrine.obs` | deterministic merge workload + throughput bench |
 
 ## The proof
 

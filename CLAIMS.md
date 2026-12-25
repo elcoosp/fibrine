@@ -17,6 +17,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
+| End-to-end: two Fugue replicas converge after Merkle sync of their ops, and after a columnar store round-trip | `fibrine.sync` / `fibrine.store` e2e tests | tested |
+| Fugue non-interleaving over 200 random seeds | `blood test --seeds 0:200 -k 'non-interleaving holds for random' fibrine.text` | tested |
 | No `unsafe`, no FFI, no GC in library packages | `caps: []` in every `package.blood`; zero `unsafe` in sources | inspected |
 | Linearizability of the sync protocol | — | **not claimed yet** (W7 open) |
 | OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
