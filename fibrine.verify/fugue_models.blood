@@ -104,15 +104,15 @@ pub fn fugue_step(s: FugueState, a: FugueAct) -> Option<FugueState> {
 }
 
 pub fn fugue_check(s: FugueState, mut broken: Vec<verify.FailureId>) {
-    let ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.a.clone(), s.b.clone())
-    let ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.b.clone(), s.a.clone())
+    let ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.a, s.b)
+    let ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(s.b, s.a)
     if ab != ba {
         broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("commutativity")))
     }
-    if fibrine.text.Fugue.merge(s.a.clone(), s.a.clone()) != s.a || fibrine.text.Fugue.merge(s.b.clone(), s.b.clone()) != s.b {
+    if fibrine.text.Fugue.merge(s.a, s.a) != s.a || fibrine.text.Fugue.merge(s.b, s.b) != s.b {
         broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("idempotence")))
     }
-    if fibrine.text.Fugue.merge(ab.clone(), s.a.clone()) != fibrine.text.Fugue.merge(s.a.clone(), ba.clone()) {
+    if fibrine.text.Fugue.merge(ab, s.a) != fibrine.text.Fugue.merge(s.a, ba) {
         broken.push(verify.FailureId.invariant("fugue", verify.FailureKind.Custom("associativity")))
     }
     if s.a_got_b && s.b_got_a && s.a != s.b {
