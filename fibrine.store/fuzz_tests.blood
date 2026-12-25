@@ -1,0 +1,148 @@
+namespace fibrine.store
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Decode status: `"ok"` on success, otherwise the error tag.
+priv fn fz_status(bytes: [u8]) -> str {
+    try {
+        let _log: fibrine.sync.OpLog = decode_log(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+    }
+}
+
+priv fn fz_decodes(bytes: [u8]) -> bool {
+    fz_status(bytes) == "ok"
+}
+
+/// A random canonical log with unique operation ids.
+priv fn fz_random_log(salt: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let st: Vec<u64> = [fz_next(salt + 3u64)]
+    st[0] = fz_next(st[0])
+    let n: u64 = st[0] % 16u64
+    for i in 0..n {
+        st[0] = fz_next(st[0])
+        let agent: u32 = (1u64 + (st[0] % 4u64)).to_u32()
+        let seq: u64 = i + 1u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, i, seq)
+        st[0] = fz_next(st[0])
+        let plen: u64 = st[0] % 24u64
+        let payload: Vec<u8> = []
+        for _j in 0..plen {
+            st[0] = fz_next(st[0])
+            payload.push((st[0] % 256u64).to_u8())
+        }
+        fibrine.sync.OpLog.append(mut log, id, payload)
+    }
+    log
+}
+
+test "store fuzz: random logs round-trip canonically" (seed: u64) {
+    for k in 0..8u64 {
+        let log: fibrine.sync.OpLog = fz_random_log(seed * 31u64 + k + 1u64)
+        let bytes: Vec<u8> = encode_log(log)
+        let back: fibrine.sync.OpLog = decode_log(bytes)?
+        assert back == log
+        assert encode_log(back) == bytes
+        // encode(decode(encode(x))) == encode(x)
+        let again: Vec<u8> = encode_log(decode_log(encode_log(back))?)
+        assert again == bytes
+    }
+}
+
+test "store fuzz: adversarial decode inputs fail cleanly" (seed: u64) {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut log,
+        fibrine.core.OpId.new(2u32, 7u64, 3u64), std.bytes.of_str("hello"))
+    fibrine.sync.OpLog.append(mut log,
+        fibrine.core.OpId.new(1u32, 9u64, 5u64), std.bytes.of_str(""))
+    let bytes: Vec<u8> = encode_log(log)
+
+    // Every strict prefix is rejected.
+    for cut in 0..bytes.len() {
+        let prefix: Vec<u8> = bytes.slice(0u64, cut)
+        assert !fz_decodes(prefix)
+    }
+
+    // Bad magic.
+    for i in 0..4u64 {
+        let bad: Vec<u8> = bytes.clone()
+        bad[i] = bad[i] ^ 1u8
+        assert fz_status(bad) == "bad-magic"
+    }
+
+    // Bad version.
+    let badv: Vec<u8> = bytes.clone()
+    badv[4] = 2u8
+    assert fz_status(badv) == "bad-version"
+    badv[4] = 0u8
+    assert fz_status(badv) == "bad-version"
+
+    // Trailing bytes.
+    let extra: Vec<u8> = bytes.clone()
+    extra.push(0u8)
+    assert fz_status(extra) == "trailing"
+
+    // Header-only / absurd counts.
+    let hdr: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8]
+    let maxc: Vec<u8> = hdr.clone()
+    maxc.push(0xffu8)
+    maxc.push(0xffu8)
+    maxc.push(0xffu8)
+    maxc.push(0xffu8)
+    assert !fz_decodes(maxc)
+
+    let maxc2: Vec<u8> = hdr.clone()
+    for _i in 0..64 {
+        maxc2.push(0xffu8)
+    }
+    assert !fz_decodes(maxc2)
+
+    // Zero count is a valid empty log.
+    let zero: Vec<u8> = hdr.clone()
+    zero.push(0u8)
+    zero.push(0u8)
+    zero.push(0u8)
+    zero.push(0u8)
+    let empty: fibrine.sync.OpLog = decode_log(zero)?
+    assert empty.ops.len() == 0u64
+    assert encode_log(empty) == zero
+
+    // Absurd payload length: header + one zeroed record, length column all 0xff.
+    let absurd: Vec<u8> = hdr.clone()
+    absurd.push(1u8)
+    absurd.push(0u8)
+    absurd.push(0u8)
+    absurd.push(0u8)
+    for _i in 0..20 {
+        absurd.push(0u8)
+    }
+    absurd.push(0xffu8)
+    absurd.push(0xffu8)
+    absurd.push(0xffu8)
+    absurd.push(0xffu8)
+    assert !fz_decodes(absurd)
+
+    // Random mutations never trap: decode either rejects or yields a stable canonical log.
+    let st: Vec<u64> = [fz_next(seed + 77u64)]
+    for _round in 0..40 {
+        let mut_bytes: Vec<u8> = bytes.clone()
+        st[0] = fz_next(st[0])
+        let pos: u64 = st[0] % mut_bytes.len()
+        st[0] = fz_next(st[0])
+        mut_bytes[pos] = (st[0] % 256u64).to_u8()
+        if fz_decodes(mut_bytes) {
+            let decoded: fibrine.sync.OpLog = decode_log(mut_bytes)?
+            assert encode_log(decode_log(encode_log(decoded))?) == encode_log(decoded)
+        }
+    }
+}

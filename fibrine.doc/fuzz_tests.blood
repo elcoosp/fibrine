@@ -1,0 +1,117 @@
+namespace fibrine.doc
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn fz_text(st: u64) -> str {
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "z"]
+    let parts: Vec<str> = []
+    let cur: Vec<u64> = [fz_next(st + 5u64)]
+    let n: u64 = 1u64 + (cur[0] % 4u64)
+    for _j in 0..n {
+        cur[0] = fz_next(cur[0])
+        parts.push(units[cur[0] % units.len()].clone())
+    }
+    std.text.join(parts, "")
+}
+
+test "doc fuzz: random writes and merges converge with merge laws" (seed: u64) {
+    let st: u64 = fz_next(seed + 41u64)
+    st = fz_next(st)
+    let steps: u64 = 24u64 + (st % 30u64)
+    let keys: Vec<str> = ["a", "b", "c", "nested", "body"]
+    let docs: Vec<DocMap> = [DocMap.new(), DocMap.new()]
+
+    for step in 0..steps {
+        st = fz_next(st)
+        let ri: u64 = st % 2u64
+        let agent: u32 = (ri + 1u64).to_u32()
+        let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(step + 1u64, agent)
+        st = fz_next(st)
+        let key: str = keys[st % keys.len()].clone()
+        st = fz_next(st)
+        let kind: u64 = st % 6u64
+
+        let d: DocMap = docs[ri].clone()
+        if kind == 0u64 {
+            st = fz_next(st)
+            DocMap.set_int(mut d, key, (st % 2000u64).to_i64() - 1000i64, stamp)
+        } else if kind == 1u64 {
+            DocMap.set_str(mut d, key, fz_text(st), stamp)
+        } else if kind == 2u64 {
+            DocMap.set_bool(mut d, key, st % 2u64 == 0u64, stamp)
+        } else if kind == 3u64 {
+            let inner: DocMap = DocMap.new()
+            DocMap.set_int(mut inner, "i", (step % 10u64).to_i64(), stamp)
+            DocMap.set_str(mut inner, "s", fz_text(st + 19u64), stamp)
+            DocMap.set_map(mut d, key, inner, stamp)
+        } else if kind == 4u64 {
+            let tr: fibrine.text.TextReplica = fibrine.text.TextReplica.new(agent)
+            st = fz_next(st)
+            let at: u64 = st % 3u64
+            let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut tr, at, fz_text(st + 7u64))
+            if st % 2u64 == 0u64 {
+                st = fz_next(st)
+                let _dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut tr, 0u64, 1u64)
+            }
+            DocMap.set_text(mut d, key, tr.rga, stamp)
+        } else {
+            // Sometimes overwrite a container with a scalar (and vice versa) at a newer stamp.
+            DocMap.set_int(mut d, key, step.to_i64(), stamp)
+        }
+        docs[ri] = d
+
+        // Random merge step, sometimes only in one direction.
+        st = fz_next(st)
+        let a: DocMap = docs[0].clone()
+        let b: DocMap = docs[1].clone()
+        assert DocMap.merge(a, b) == DocMap.merge(b, a)
+        assert DocMap.merge(a, a) == a
+        if st % 3u64 == 0u64 {
+            docs[1] = DocMap.merge(b, a)
+        } else {
+            docs[0] = DocMap.merge(a, b)
+            docs[1] = DocMap.merge(b, a)
+        }
+    }
+
+    // Final exchange in both directions must converge.
+    for _round in 0..2 {
+        let a: DocMap = docs[0].clone()
+        let b: DocMap = docs[1].clone()
+        docs[0] = DocMap.merge(a, b)
+        docs[1] = DocMap.merge(b, a)
+    }
+    assert docs[0] == docs[1]
+    assert DocMap.merge(docs[0], docs[1]) == docs[0]
+}
+
+test "doc fuzz regression: mismatched container kinds resolve by stamp, not argument order" {
+    let a: DocMap = DocMap.new()
+    let b: DocMap = DocMap.new()
+    let inner: DocMap = DocMap.new()
+    DocMap.set_int(mut inner, "i", 7i64, fibrine.core.Stamp.new(11u64, 1u32))
+    DocMap.set_map(mut a, "body", inner, fibrine.core.Stamp.new(20u64, 1u32))
+    let tr: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut tr, 0u64, "text")
+    DocMap.set_text(mut b, "body", tr.rga, fibrine.core.Stamp.new(10u64, 2u32))
+    let ab: DocMap = DocMap.merge(a, b)
+    let ba: DocMap = DocMap.merge(b, a)
+    assert ab == ba
+    assert DocMap.get_map(ab, "body").is_some()
+    assert DocMap.get_text(ab, "body").is_none()
+
+    // The newer write wins whichever argument order holds it.
+    let c: DocMap = DocMap.new()
+    let tr2: fibrine.text.TextReplica = fibrine.text.TextReplica.new(3u32)
+    let _ops2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut tr2, 0u64, "new")
+    DocMap.set_text(mut c, "body", tr2.rga, fibrine.core.Stamp.new(30u64, 3u32))
+    let ac: DocMap = DocMap.merge(a, c)
+    let ca: DocMap = DocMap.merge(c, a)
+    assert ac == ca
+    assert DocMap.get_text(ac, "body").is_some()
+    assert DocMap.get_text(ac, "body") == Option.Some(tr2.rga)
+}
