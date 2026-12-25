@@ -138,3 +138,55 @@ test "fugue: non-interleaving holds for random concurrent blocks" (seed: u64) {
     assert t.contains(blk_a)
     assert t.contains(blk_b)
 }
+
+test "fugue: inserting past the end appends, deleting past the end deletes what exists" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let _o: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abc")
+    let _o2: Vec<FugueOp> = FugueReplica.insert(mut a, 999u64, "de")
+    assert FugueReplica.text(a) == "abcde"
+    let _d: Vec<FugueOp> = FugueReplica.delete(mut a, 3u64, 100u64)
+    assert FugueReplica.text(a) == "abc"
+    let before: str = FugueReplica.text(a)
+    let d2: Vec<FugueOp> = FugueReplica.delete(mut a, 50u64, 2u64)
+    assert d2.len() == 0u64
+    assert FugueReplica.text(a) == before
+}
+
+test "fugue: operations delivered in reverse order still converge" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abcdef")
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let rev: Vec<FugueOp> = []
+    for i in 0..ops.len() {
+        rev.push(ops[ops.len() - 1u64 - i])
+    }
+    FugueReplica.apply(mut b, rev)
+    assert FugueReplica.text(a) == FugueReplica.text(b)
+    assert FugueReplica.text(a) == "abcdef"
+}
+
+test "fugue: state merge carries deletions across replicas" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abcdef")
+    let b: FugueReplica = FugueReplica.new(2u32)
+    FugueReplica.apply(mut b, ops)
+    let _d: Vec<FugueOp> = FugueReplica.delete(mut a, 1u64, 3u64)
+    FugueReplica.merge_from(mut b, a.fugue)
+    FugueReplica.merge_from(mut a, b.fugue)
+    assert FugueReplica.text(a) == "aef"
+    assert FugueReplica.text(a) == FugueReplica.text(b)
+}
+
+test "fugue: a long document survives many edits" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let _o: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "0123456789")
+    // Insert one letter at each position from the end backwards, then delete the original run.
+    let i: u64 = 10u64
+    while i > 0u64 {
+        let _x: Vec<FugueOp> = FugueReplica.insert(mut a, i, "x")
+        i -= 1u64
+    }
+    assert FugueReplica.len(a) == 20u64
+    let _d: Vec<FugueOp> = FugueReplica.delete(mut a, 10u64, 10u64)
+    assert FugueReplica.len(a) == 10u64
+}

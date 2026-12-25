@@ -218,7 +218,8 @@ pub fn FugueReplica.visible_ids(r: FugueReplica) -> Vec<fibrine.core.OpId> {
 pub fn FugueReplica.insert(mut r: FugueReplica, at: u64, text: str) -> Vec<FugueOp> {
     let ops: Vec<FugueOp> = []
     let visible: Vec<fibrine.core.OpId> = FugueReplica.visible_ids(r)
-    let left0: Option<fibrine.core.OpId> = if at > 0u64 && at <= visible.len() { Option.Some(visible[at - 1u64]) } else { Option.None }
+    let at: u64 = if at > visible.len() { visible.len() } else { at }
+    let left0: Option<fibrine.core.OpId> = if at > 0u64 { Option.Some(visible[at - 1u64]) } else { Option.None }
     let right0: Option<fibrine.core.OpId> = if at < visible.len() { Option.Some(visible[at]) } else { Option.None }
     let prev: Option<fibrine.core.OpId> = left0
     for cp: u32 in text.chars() {
