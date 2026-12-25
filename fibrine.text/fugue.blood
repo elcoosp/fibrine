@@ -51,10 +51,17 @@ pub fn Fugue.duplicate(f: Fugue) -> Fugue {
     Fugue { chars: f.chars.clone(), tombstones: f.tombstones.clone() }
 }
 
-/// Whether `id` is in a tombstone list.
+/// Whether `id` is in a tombstone list (kept sorted ascending).
 priv fn fugue_has_tombstone(tombstones: [fibrine.core.OpId], id: fibrine.core.OpId) -> bool {
-    for t in tombstones {
-        if t == id { return true }
+    let lo: u64 = 0u64
+    let hi: u64 = tombstones.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        match tombstones[mid].cmp(id) {
+            std.Ordering.Equal => { return true },
+            std.Ordering.Less => { lo = mid + 1u64 },
+            std.Ordering.Greater => { hi = mid },
+        }
     }
     false
 }
@@ -70,6 +77,21 @@ priv fn fugue_add_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.
 priv fn fugue_index_of(nodes: [FugueChar], id: fibrine.core.OpId) -> Option<u64> {
     for i in 0..nodes.len() {
         if nodes[i].id == id { return Option.Some(i) }
+    }
+    Option.None
+}
+
+/// Index of `id` in `nodes` sorted by id descending. O(log n) for the canonical rebuild.
+priv fn fugue_find_desc(nodes: [FugueChar], id: fibrine.core.OpId) -> Option<u64> {
+    let lo: u64 = 0u64
+    let hi: u64 = nodes.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        match nodes[mid].id.cmp(id) {
+            std.Ordering.Equal => { return Option.Some(mid) },
+            std.Ordering.Greater => { lo = mid + 1u64 },
+            std.Ordering.Less => { hi = mid },
+        }
     }
     Option.None
 }
@@ -102,7 +124,7 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
         let c: FugueChar = uniq[i]
         let placed: bool = false
         match c.left {
-            Option.Some(l) => match fugue_index_of(uniq, l) {
+            Option.Some(l) => match fugue_find_desc(uniq, l) {
                 Option.Some(pi) => {
                     let bucket: Vec<u64> = right_children[pi].clone()
                     bucket.push(i)
@@ -115,7 +137,7 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
         }
         if !placed {
             match c.right {
-                Option.Some(r) => match fugue_index_of(uniq, r) {
+                Option.Some(r) => match fugue_find_desc(uniq, r) {
                     Option.Some(pi) => {
                         let bucket: Vec<u64> = left_children[pi].clone()
                         bucket.push(i)
@@ -154,7 +176,26 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
 }
 
 /// Integrate one node. Idempotent: a node already present only propagates its tombstone.
+/// Fast paths keep the canonical order: a repeated id leaves the order untouched, and a node
+/// anchored to the last character (the common append) goes at the end without a rebuild.
 pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
+    match fugue_index_of(f.chars, c.id) {
+        Option.Some(i) => {
+            if c.deleted { f.chars[i].deleted = true }
+            return
+        },
+        Option.None => (),
+    }
+    let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
+    let last: u64 = f.chars.len()
+    let append: bool = last == 0u64 || match c.left {
+        Option.Some(l) => f.chars[last - 1u64].id == l,
+        Option.None => false,
+    }
+    if append {
+        f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead })
+        return
+    }
     let nodes: Vec<FugueChar> = f.chars.clone()
     nodes.push(c)
     let tombs: Vec<fibrine.core.OpId> = f.tombstones.clone()
@@ -248,11 +289,22 @@ pub fn FugueReplica.visible_ids(r: FugueReplica) -> Vec<fibrine.core.OpId> {
 /// Insert `text` at visible index `at`. Returns the operations to broadcast.
 pub fn FugueReplica.insert(mut r: FugueReplica, at: u64, text: str) -> Vec<FugueOp> {
     let ops: Vec<FugueOp> = []
-    let visible: Vec<fibrine.core.OpId> = FugueReplica.visible_ids(r)
-    let pos: u64 = if at > visible.len() { visible.len() } else { at }
-    let left0: Option<fibrine.core.OpId> = if pos > 0u64 { Option.Some(visible[pos - 1u64]) } else { Option.None }
-    let right0: Option<fibrine.core.OpId> = if pos < visible.len() { Option.Some(visible[pos]) } else { Option.None }
+    let visible_n: u64 = FugueReplica.len(r)
+    let pos: u64 = if at > visible_n { visible_n } else { at }
+    let left_idx: Option<u64> = if pos > 0u64 { Option.Some(pos - 1u64) } else { Option.None }
+    let right_idx: Option<u64> = if pos < visible_n { Option.Some(pos) } else { Option.None }
+    let left0: Option<fibrine.core.OpId> = Option.None
+    let right0: Option<fibrine.core.OpId> = Option.None
+    let seen: u64 = 0u64
+    for c in r.fugue.chars {
+        if !c.deleted {
+            if left_idx is Option.Some(li) && seen == li { left0 = Option.Some(c.id) }
+            if right_idx is Option.Some(ri) && seen == ri { right0 = Option.Some(c.id) }
+            seen += 1u64
+        }
+    }
     let prev: Option<fibrine.core.OpId> = left0
+    let anchor: Option<u64> = Option.None
     for cp: u32 in text.chars() {
         r.clock = fibrine.core.Lamport.tick(mut r.clock)
         r.seq += 1u64
@@ -260,7 +312,24 @@ pub fn FugueReplica.insert(mut r: FugueReplica, at: u64, text: str) -> Vec<Fugue
         let left: Option<fibrine.core.OpId> = prev
         let right: Option<fibrine.core.OpId> = if prev == left0 { right0 } else { Option.None }
         ops.push(FugueOp.Insert { id: id, left: left, right: right, ch: cp })
-        Fugue.integrate(mut r.fugue, FugueChar { id: id, left: left, right: right, ch: cp, deleted: false })
+        let node: FugueChar = FugueChar { id: id, left: left, right: right, ch: cp, deleted: false }
+        match anchor {
+            Option.Some(a) => {
+                // The previous character of this typed run is at `a` and has no children yet: this
+                // one is its right child, so it lands right after it.
+                r.fugue.chars.push(node)
+                let j: u64 = r.fugue.chars.len() - 1u64
+                while j > a + 1u64 {
+                    r.fugue.chars.swap(j, j - 1u64)
+                    j -= 1u64
+                }
+                anchor = Option.Some(a + 1u64)
+            },
+            Option.None => {
+                Fugue.integrate(mut r.fugue, node)
+                anchor = fugue_index_of(r.fugue.chars, id)
+            },
+        }
         prev = Option.Some(id)
     }
     ops
