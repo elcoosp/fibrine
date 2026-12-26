@@ -26,13 +26,16 @@ root cause is fixed and the proof re-runs.
 | G2 Fugue non-interleaving | W2 | green | `fugue: concurrent block inserts … never interleave` + seeded property test (seeds 0..7) |
 | G3 doc merge converges | W3 | green | `fibrine.doc` tests |
 | G3 Peritext marks | W3 | green | `fibrine.richtext` 6 tests + `Proof.Proved` — `rich-text marks` |
+| G3 DocMap convergence | W3 | green | `Proof.Proved` — `docmap-convergence` (2889 states) |
+| G3 mutation variants for doc + richtext | W3 | green | `fibrine.verify`: 3 mutants caught (`BreakVerdict.Caught`) |
 | G4 Merkle sync converges | W4 | green | `fibrine.sync` tests |
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G5 undo/redo invariants (round-trip, canonical tombstone cleanup) | W5 | green | `fibrine.verify`: seeded `undo invariants` tests (128 trials, RGA + Fugue) + stale-tombstone negative control |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
-| G6 wasm build | W6 | green | `fibrine.wasm`: wasm32-unknown-unknown cdylib 51 412 B, wasm32-wasip1 56 560 B (runs under Node WASI), wasm32 53 259 B; LLD 23.1.8 via `brew install lld` |
+| G6 wasm build | W6 | green | `fibrine.wasm`: cdylib 54 144 B, wasip1 59 381 B (runs under Node WASI), wasm32 55 989 B; self-contained browser page `fibrine.wasm/demo.html` (headless Chrome: `fibrine_demo_run() -> 0`) |
+| G6 kv persistence | W6 | green | `fibrine.persist` (`caps: [.Fs]`): `save_log` / `load_log` over `pkg/kv`, 9 tests + seeded fuzz |
 | G7 linearizable sync | W7 | green | `fibrine.verify`: linearizability proofs `Proof.Proved` for the sync protocol |
 | G7 differential vs naive oracles (store codec, sync missing_ops, Rga/OrSet/Fugue merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests (128 trials each; OrSet union/tombstone-filter oracle, Fugue incremental tree-rule oracle) |
 | G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
@@ -40,7 +43,9 @@ root cause is fixed and the proof re-runs.
 | G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 31 823 ops/s release (1 915 debug); Fugue 1000-char append 41.7 ms / prepend 478 ms / random 587 ms (147× / 22× / 22× vs before) |
 | G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 477 923 000 ns ≤ 2 s, random 587 311 375 ns ≤ 2 s |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
-| G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo) | W7 | green | 10 seeded tests + regression tests, `blood test --seeds 0:200` green |
+| G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo, richtext, wire) | W7 | green | seeded suites in every package; hostile wire inputs; `blood test --seeds 0:200` green |
+
+- 2026-12-26 — wave 3: `fibrine.persist` (kv), `DocMap` convergence proof (2889 states) + 3 mutation variants, browser WASM demo page, round-2 fuzz (richtext, doc, hostile wire, undo stress).
 
 ## Defects the proofs caught (kept as regression history)
 

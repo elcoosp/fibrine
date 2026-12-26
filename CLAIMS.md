@@ -11,11 +11,14 @@ Every claim below names where it is checked. A claim without a check is not made
 | LWW-map same laws | `fibrine.verify`: `LWW-map` | proven |
 | RGA text sequence same laws over the 4-node universe | `fibrine.verify`: `RGA text sequence` | proven |
 | Fugue text sequence (maximal non-interleaving) same laws | `fibrine.verify`: `Fugue text sequence` | proven |
+| Collaborative document (`DocMap`: LWW scalars, nested maps, text values) same laws | `fibrine.verify`: `DocMap` (2889 states) | proven |
 | Fugue: concurrent block inserts stay contiguous (non-interleaving) | `fibrine.text` tests `fugue: concurrent block inserts … never interleave` + seeded property test | tested |
 | Sync: a peer receives exactly the operations it lacks (Merkle range reconciliation) | `fibrine.sync` tests + `fibrine.verify.reconcile` | tested |
 | Sync: dropped, duplicated and reordered messages still converge | `fibrine.sync` test `dropped, duplicated and reordered deliveries still converge` | tested |
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
+| Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |
+| Browser WASM demo: self-contained `fibrine.wasm/demo.html` runs `fibrine_demo_run()` (0 = converged) | headless Chrome + Node | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
 | Undo/redo round-trips an edit and cleans tombstones: restore drops the id from the sorted tombstone list, redo re-adds it sorted, `merge(s, s) == s` throughout (RGA + Fugue) | `fibrine.verify` seeded `undo invariants` tests + `fibrine.undo` tests | tested |
 | End-to-end: two Fugue replicas converge after Merkle sync of their ops, and after a columnar store round-trip | `fibrine.sync` / `fibrine.store` e2e tests | tested |

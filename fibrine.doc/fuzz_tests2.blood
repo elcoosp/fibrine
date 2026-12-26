@@ -1,0 +1,226 @@
+namespace fibrine.doc
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fd2_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// A random string of 1..4 characters, including multi-byte scalars.
+priv fn fd2_text(st: u64) -> str {
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "z"]
+    let parts: Vec<str> = []
+    let cur: Vec<u64> = [fd2_next(st + 5u64)]
+    let n: u64 = 1u64 + (cur[0] % 4u64)
+    for _j in 0..n {
+        cur[0] = fd2_next(cur[0])
+        parts.push(units[cur[0] % units.len()].clone())
+    }
+    std.text.join(parts, "")
+}
+
+/// Entries are strictly sorted by key, recursively inside nested maps.
+priv fn fd2_canonical(d: DocMap) {
+    for i in 1..d.entries.len() {
+        assert d.entries[i - 1u64].key < d.entries[i].key
+    }
+    for e in d.entries {
+        match e.value {
+            Value.Map { map } => fd2_canonical(map),
+            _ => (),
+        }
+    }
+}
+
+/// Scalar reads agree with the last winning write, and container keys hold only their kind.
+priv fn fd2_check_doc(doc: DocMap, golden: DocMap) {
+    fd2_canonical(doc)
+    let keys: Vec<str> = ["i", "s", "b"]
+    for key in keys {
+        match DocMap.lookup(golden, key) {
+            Option.Some(e) => {
+                assert DocMap.lookup(doc, key) == Option.Some(e.clone())
+                match e.value {
+                    Value.Int { value } => {
+                        assert DocMap.get_int(doc, key) == Option.Some(value)
+                        assert DocMap.get_str(doc, key).is_none()
+                    },
+                    Value.Str { value } => {
+                        assert DocMap.get_str(doc, key) == Option.Some(value)
+                        assert DocMap.get_int(doc, key).is_none()
+                    },
+                    _ => (),
+                }
+            },
+            Option.None => assert DocMap.lookup(doc, key).is_none(),
+        }
+    }
+    assert DocMap.get_int(doc, "nested").is_none()
+    assert DocMap.get_str(doc, "nested").is_none()
+    match DocMap.get_map(doc, "nested") {
+        Option.Some(m) => {
+            fd2_canonical(m)
+            match DocMap.get_map(m, "deep") {
+                Option.Some(leaf) => fd2_canonical(leaf),
+                Option.None => (),
+            }
+            assert DocMap.get_str(m, "x").is_none()
+        },
+        Option.None => (),
+    }
+    assert DocMap.get_int(doc, "text").is_none()
+    assert DocMap.get_str(doc, "text").is_none()
+    match DocMap.get_text(doc, "text") {
+        Option.Some(_) => (),
+        Option.None => (),
+    }
+}
+
+test "doc fuzz2: seeded random scalars, nested maps and text merge with a last-writer oracle" (seed: u64) {
+    let st: Vec<u64> = [fd2_next(seed + 83u64)]
+    let docs: Vec<DocMap> = [DocMap.new(), DocMap.new()]
+    let golden: DocMap = DocMap.new()
+    let treps: Vec<fibrine.text.TextReplica> =
+        [fibrine.text.TextReplica.new(1u32), fibrine.text.TextReplica.new(2u32)]
+    let scalar_keys: Vec<str> = ["i", "s", "b"]
+    st[0] = fd2_next(st[0])
+    let steps: u64 = 26u64 + (st[0] % 24u64)
+
+    for step in 0..steps {
+        st[0] = fd2_next(st[0])
+        let ri: u64 = st[0] % 2u64
+        let agent: u32 = (ri + 1u64).to_u32()
+        let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(step + 1u64, agent)
+        let d: DocMap = docs[ri].clone()
+        st[0] = fd2_next(st[0])
+        let area: u64 = st[0] % 5u64
+
+        if area <= 1u64 {
+            st[0] = fd2_next(st[0])
+            let key: str = scalar_keys[st[0] % scalar_keys.len()].clone()
+            st[0] = fd2_next(st[0])
+            let which: u64 = st[0] % 3u64
+            if which == 0u64 {
+                st[0] = fd2_next(st[0])
+                let v: i64 = (st[0] % 4001u64).to_i64() - 2000i64
+                DocMap.set_int(mut d, key, v, stamp)
+                DocMap.set_int(mut golden, key, v, stamp)
+            } else if which == 1u64 {
+                let v: str = fd2_text(st[0])
+                DocMap.set_str(mut d, key, v, stamp)
+                DocMap.set_str(mut golden, key, v, stamp)
+            } else {
+                let v: bool = st[0] % 2u64 == 0u64
+                DocMap.set_bool(mut d, key, v, stamp)
+                DocMap.set_bool(mut golden, key, v, stamp)
+            }
+        } else if area == 2u64 || area == 3u64 {
+            let base: DocMap = match DocMap.get_map(d, "nested") {
+                Option.Some(m) => m,
+                Option.None => DocMap.new(),
+            }
+            let inner: DocMap = base.clone()
+            st[0] = fd2_next(st[0])
+            let nw: u64 = 1u64 + (st[0] % 3u64)
+            for j in 0..nw {
+                st[0] = fd2_next(st[0])
+                let k: u64 = st[0] % 4u64
+                let istamp: fibrine.core.Stamp = fibrine.core.Stamp.new(step * 16u64 + j + 1u64, agent)
+                if k == 0u64 {
+                    st[0] = fd2_next(st[0])
+                    DocMap.set_int(mut inner, "x", (st[0] % 1000u64).to_i64(), istamp)
+                } else if k == 1u64 {
+                    DocMap.set_str(mut inner, "y", fd2_text(st[0]), istamp)
+                } else if k == 2u64 {
+                    let leaf_opt: Option<DocMap> = DocMap.get_map(inner, "deep")
+                    let leaf: DocMap = match leaf_opt {
+                        Option.Some(m) => m,
+                        Option.None => DocMap.new(),
+                    }
+                    st[0] = fd2_next(st[0])
+                    DocMap.set_int(mut leaf, "p", (st[0] % 500u64).to_i64() - 250i64, istamp)
+                    DocMap.set_map(mut inner, "deep", leaf, istamp)
+                } else {
+                    st[0] = fd2_next(st[0])
+                    DocMap.set_int(mut inner, "x", (st[0] % 1000u64).to_i64(), istamp)
+                    DocMap.set_str(mut inner, "y", fd2_text(st[0] + 3u64), istamp)
+                }
+            }
+            DocMap.set_map(mut d, "nested", inner, stamp)
+        } else {
+            let tr: fibrine.text.TextReplica = treps[ri].clone()
+            st[0] = fd2_next(st[0])
+            let len: u64 = fibrine.text.TextReplica.len(tr)
+            let at: u64 = st[0] % (len + 2u64)
+            st[0] = fd2_next(st[0])
+            if st[0] % 3u64 == 2u64 {
+                let _dels: Vec<fibrine.text.TextOp> =
+                    fibrine.text.TextReplica.delete(mut tr, at, 1u64 + (st[0] % 2u64))
+            } else {
+                let _ins: Vec<fibrine.text.TextOp> =
+                    fibrine.text.TextReplica.insert(mut tr, at, fd2_text(st[0]))
+            }
+            DocMap.set_text(mut d, "text", tr.rga, stamp)
+            treps[ri] = tr
+        }
+        docs[ri] = d
+
+        st[0] = fd2_next(st[0])
+        let a: DocMap = docs[0].clone()
+        let b: DocMap = docs[1].clone()
+        assert DocMap.merge(a, b) == DocMap.merge(b, a)
+        assert DocMap.merge(a, a) == a
+        assert DocMap.merge(b, b) == b
+        assert DocMap.merge(DocMap.merge(a, b), a) == DocMap.merge(a, DocMap.merge(b, a))
+        if st[0] % 5u64 != 0u64 {
+            docs[0] = DocMap.merge(a, b)
+            docs[1] = DocMap.merge(b, a)
+        } else if st[0] % 2u64 == 0u64 {
+            docs[0] = DocMap.merge(a, b)
+        } else {
+            docs[1] = DocMap.merge(b, a)
+        }
+        if docs[0] == docs[1] {
+            fd2_check_doc(docs[0], golden)
+        }
+    }
+
+    for _round in 0..2 {
+        let a: DocMap = docs[0].clone()
+        let b: DocMap = docs[1].clone()
+        docs[0] = DocMap.merge(a, b)
+        docs[1] = DocMap.merge(b, a)
+    }
+    assert docs[0] == docs[1]
+    assert DocMap.merge(docs[0], docs[1]) == docs[0]
+    fd2_check_doc(docs[0], golden)
+}
+
+test "doc fuzz2: mixed container and scalar writes keep commutativity and idempotence" {
+    let m1: DocMap = DocMap.new()
+    let inner1: DocMap = DocMap.new()
+    DocMap.set_int(mut inner1, "x", 1i64, fibrine.core.Stamp.new(1u64, 1u32))
+    DocMap.set_map(mut m1, "k", inner1, fibrine.core.Stamp.new(5u64, 1u32))
+
+    let scalar: DocMap = DocMap.new()
+    DocMap.set_int(mut scalar, "k", 9i64, fibrine.core.Stamp.new(6u64, 1u32))
+
+    let m2: DocMap = DocMap.new()
+    let inner2: DocMap = DocMap.new()
+    DocMap.set_int(mut inner2, "y", 2i64, fibrine.core.Stamp.new(2u64, 2u32))
+    DocMap.set_map(mut m2, "k", inner2, fibrine.core.Stamp.new(7u64, 2u32))
+
+    let s0: DocMap = m1.clone()
+    let s1: DocMap = scalar.clone()
+    let s2: DocMap = m2.clone()
+    assert DocMap.merge(s0, s0) == s0
+    assert DocMap.merge(s1, s1) == s1
+    assert DocMap.merge(s2, s2) == s2
+    assert DocMap.merge(s0, s1) == DocMap.merge(s1, s0)
+    assert DocMap.merge(s0, s2) == DocMap.merge(s2, s0)
+    assert DocMap.merge(s1, s2) == DocMap.merge(s2, s1)
+    // The newest write decides the container/scalar conflict whichever side holds it.
+    assert DocMap.get_int(DocMap.merge(s0, s1), "k") == Option.Some(9i64)
+    assert DocMap.get_map(DocMap.merge(s0, s2), "k").is_some()
+    assert DocMap.get_int(DocMap.merge(s0, s2), "k").is_none()
+}

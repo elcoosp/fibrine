@@ -1,0 +1,374 @@
+/// fibrine.verify — mutation gate for `fibrine.doc.DocMap` and `fibrine.richtext.RichText`.
+///
+/// Each mutant keeps the reachable state space of its real model and replaces the merge with a
+/// plausible defect; the convergence invariants must report `Proof.Violated` and
+/// `verify.breaks` must classify the failure as `BreakVerdict.Caught`.
+namespace fibrine.verify
+
+// ---------------------------------------------------------------------------------------------
+// DocMap: scalar conflict resolution is left-biased and ignores stamps.
+// ---------------------------------------------------------------------------------------------
+
+priv fn doc_is_container(v: fibrine.doc.Value) -> bool {
+    match v {
+        fibrine.doc.Value.Text { .. } => true,
+        fibrine.doc.Value.Map { .. } => true,
+        _ => false,
+    }
+}
+
+priv fn doc_same_container_kind(a: fibrine.doc.Value, b: fibrine.doc.Value) -> bool {
+    match (a, b) {
+        (fibrine.doc.Value.Text { .. }, fibrine.doc.Value.Text { .. }) => true,
+        (fibrine.doc.Value.Map { .. }, fibrine.doc.Value.Map { .. }) => true,
+        _ => false,
+    }
+}
+
+priv fn broken_doc_left_merge(a: fibrine.doc.DocMap, b: fibrine.doc.DocMap) -> fibrine.doc.DocMap {
+    let keys: Vec<str> = []
+    for e in a.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    for e in b.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    keys.sort()
+    let out: Vec<fibrine.doc.Entry> = []
+    for k in keys {
+        let ea: Option<fibrine.doc.Entry> = fibrine.doc.DocMap.lookup(a, k)
+        let eb: Option<fibrine.doc.Entry> = fibrine.doc.DocMap.lookup(b, k)
+        match (ea, eb) {
+            (Option.Some(x), Option.Some(y)) => {
+                let xv: fibrine.doc.Value = x.value.clone()
+                let yv: fibrine.doc.Value = y.value.clone()
+                if doc_same_container_kind(xv, yv) {
+                    let top: fibrine.core.Stamp = if y.stamp > x.stamp { y.stamp } else { x.stamp }
+                    let mv: fibrine.doc.Value = fibrine.doc.merge_value(xv, yv)
+                    out.push(fibrine.doc.Entry { key: k.clone(), value: mv, stamp: top })
+                } else {
+                    out.push(fibrine.doc.Entry { key: k.clone(), value: xv, stamp: x.stamp })
+                }
+            },
+            (Option.Some(x), Option.None) => out.push(fibrine.doc.Entry { key: k.clone(), value: x.value.clone(), stamp: x.stamp }),
+            (Option.None, Option.Some(y)) => out.push(fibrine.doc.Entry { key: k.clone(), value: y.value.clone(), stamp: y.stamp }),
+            (Option.None, Option.None) => (),
+        }
+    }
+    fibrine.doc.DocMap { entries: out }
+}
+
+@derive(Copy)
+pub struct BrokenDocLeftModel {}
+
+impl verify.Named<DocAct> for BrokenDocLeftModel {
+    fn action_name(_m: Self, a: DocAct) -> str {
+        verify.Named.action_name(DocModel {}, a)
+    }
+}
+
+priv fn broken_doc_left_step(s: DocState, a: DocAct) -> Option<DocState> {
+    match a {
+        DocAct.MergeAB => Option.Some(DocState {
+            a: broken_doc_left_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        DocAct.MergeBA => Option.Some(DocState {
+            a: s.a.clone(),
+            b: broken_doc_left_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => doc_step(s, a),
+    }
+}
+
+priv fn broken_doc_left_check(s: DocState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.doc.DocMap = broken_doc_left_merge(s.a, s.b)
+    let ba: fibrine.doc.DocMap = broken_doc_left_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_doc_left_merge(s.a, s.a) != s.a || broken_doc_left_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_doc_left_merge(ab, s.a) != broken_doc_left_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<DocState, DocAct> for BrokenDocLeftModel {
+    fn init(_m: Self, mut out: Vec<DocState>) {
+        out.push(DocState {
+            a: fibrine.doc.DocMap.new(),
+            b: fibrine.doc.DocMap.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: DocState, mut out: Vec<DocAct>) { doc_choices(mut out) }
+    fn step(_m: Self, s: DocState, a: DocAct) -> Option<DocState> { broken_doc_left_step(s, a) }
+    fn check(_m: Self, s: DocState, mut broken: Vec<verify.FailureId>) { broken_doc_left_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// DocMap: Text and Map values are treated as mergeable across kinds, bypassing stamp LWW.
+// ---------------------------------------------------------------------------------------------
+
+priv fn broken_doc_cross_merge(a: fibrine.doc.DocMap, b: fibrine.doc.DocMap) -> fibrine.doc.DocMap {
+    let keys: Vec<str> = []
+    for e in a.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    for e in b.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    keys.sort()
+    let out: Vec<fibrine.doc.Entry> = []
+    for k in keys {
+        let ea: Option<fibrine.doc.Entry> = fibrine.doc.DocMap.lookup(a, k)
+        let eb: Option<fibrine.doc.Entry> = fibrine.doc.DocMap.lookup(b, k)
+        match (ea, eb) {
+            (Option.Some(x), Option.Some(y)) => {
+                let xv: fibrine.doc.Value = x.value.clone()
+                let yv: fibrine.doc.Value = y.value.clone()
+                if doc_is_container(xv) || doc_is_container(yv) {
+                    let top: fibrine.core.Stamp = if y.stamp > x.stamp { y.stamp } else { x.stamp }
+                    let mv: fibrine.doc.Value = fibrine.doc.merge_value(xv, yv)
+                    out.push(fibrine.doc.Entry { key: k.clone(), value: mv, stamp: top })
+                } else if y.stamp > x.stamp {
+                    out.push(fibrine.doc.Entry { key: k.clone(), value: yv, stamp: y.stamp })
+                } else {
+                    out.push(fibrine.doc.Entry { key: k.clone(), value: xv, stamp: x.stamp })
+                }
+            },
+            (Option.Some(x), Option.None) => out.push(fibrine.doc.Entry { key: k.clone(), value: x.value.clone(), stamp: x.stamp }),
+            (Option.None, Option.Some(y)) => out.push(fibrine.doc.Entry { key: k.clone(), value: y.value.clone(), stamp: y.stamp }),
+            (Option.None, Option.None) => (),
+        }
+    }
+    fibrine.doc.DocMap { entries: out }
+}
+
+@derive(Copy)
+pub struct BrokenDocCrossModel {}
+
+impl verify.Named<DocAct> for BrokenDocCrossModel {
+    fn action_name(_m: Self, a: DocAct) -> str {
+        verify.Named.action_name(DocModel {}, a)
+    }
+}
+
+priv fn broken_doc_cross_step(s: DocState, a: DocAct) -> Option<DocState> {
+    match a {
+        DocAct.MergeAB => Option.Some(DocState {
+            a: broken_doc_cross_merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        DocAct.MergeBA => Option.Some(DocState {
+            a: s.a.clone(),
+            b: broken_doc_cross_merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+        _ => doc_step(s, a),
+    }
+}
+
+priv fn broken_doc_cross_check(s: DocState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.doc.DocMap = broken_doc_cross_merge(s.a, s.b)
+    let ba: fibrine.doc.DocMap = broken_doc_cross_merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("commutativity")))
+    }
+    if broken_doc_cross_merge(s.a, s.a) != s.a || broken_doc_cross_merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("idempotence")))
+    }
+    if broken_doc_cross_merge(ab, s.a) != broken_doc_cross_merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<DocState, DocAct> for BrokenDocCrossModel {
+    fn init(_m: Self, mut out: Vec<DocState>) {
+        out.push(DocState {
+            a: fibrine.doc.DocMap.new(),
+            b: fibrine.doc.DocMap.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: DocState, mut out: Vec<DocAct>) { doc_choices(mut out) }
+    fn step(_m: Self, s: DocState, a: DocAct) -> Option<DocState> { broken_doc_cross_step(s, a) }
+    fn check(_m: Self, s: DocState, mut broken: Vec<verify.FailureId>) { broken_doc_cross_check(s, mut broken) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// RichText: merge keeps marks that the other replica has tombstoned (tombstones lose).
+// ---------------------------------------------------------------------------------------------
+
+priv fn rtext_has_mark(marks: [fibrine.richtext.MarkOp], id: fibrine.core.OpId) -> bool {
+    for m in marks {
+        if m.id == id { return true }
+    }
+    false
+}
+
+priv fn rt_sorted_unique_ids(mut ids: Vec<fibrine.core.OpId>) -> Vec<fibrine.core.OpId> {
+    ids.sort_by { x, y => x.cmp(y) }
+    let out: Vec<fibrine.core.OpId> = []
+    for id in ids {
+        if out.len() == 0u64 || out[out.len() - 1u64] != id {
+            out.push(id)
+        }
+    }
+    out
+}
+
+priv fn broken_rtext_merge(a: fibrine.richtext.RichText, b: fibrine.richtext.RichText) -> fibrine.richtext.RichText {
+    let all: Vec<fibrine.richtext.MarkOp> = []
+    for m in a.marks {
+        if !rtext_has_mark(all, m.id) { all.push(m.clone()) }
+    }
+    for m in b.marks {
+        if !rtext_has_mark(all, m.id) { all.push(m.clone()) }
+    }
+    all.sort_by { x, y => x.id.cmp(y.id) }
+    let raw: Vec<fibrine.core.OpId> = []
+    for id in a.removed { raw.push(id) }
+    for id in b.removed { raw.push(id) }
+    let tombs: Vec<fibrine.core.OpId> = rt_sorted_unique_ids(mut raw)
+    let time: u64 = if b.clock.time > a.clock.time { b.clock.time } else { a.clock.time }
+    let seq: u64 = if b.seq > a.seq { b.seq } else { a.seq }
+    let agent: u32 = a.agent
+    let rga: fibrine.text.Rga = fibrine.text.Rga.merge(a.rga, b.rga)
+    fibrine.richtext.RichText { agent: agent, clock: fibrine.core.Lamport { time: time }, seq: seq, rga: rga, marks: all, removed: tombs }
+}
+
+priv fn broken_rtext_pack(a: fibrine.richtext.RichText, b: fibrine.richtext.RichText, a_got_b: bool, b_got_a: bool) -> RichTextState {
+    let na: fibrine.richtext.RichText = a.clone()
+    let nb: fibrine.richtext.RichText = b.clone()
+    na.clock = fibrine.core.Lamport { time: 0u64 }
+    na.seq = 0u64
+    nb.clock = fibrine.core.Lamport { time: 0u64 }
+    nb.seq = 0u64
+    RichTextState { a: na, b: nb, a_got_b: a_got_b, b_got_a: b_got_a }
+}
+
+@derive(Copy)
+pub struct BrokenRichTextModel {}
+
+impl verify.Named<RichTextAct> for BrokenRichTextModel {
+    fn action_name(_m: Self, a: RichTextAct) -> str {
+        verify.Named.action_name(RichTextModel {}, a)
+    }
+}
+
+priv fn broken_rtext_choices(mut out: Vec<RichTextAct>) {
+    for node: u8 in 0..3u8 {
+        out.push(RichTextAct.InsertA { node: node })
+        out.push(RichTextAct.InsertB { node: node })
+        out.push(RichTextAct.DeleteA { node: node })
+        out.push(RichTextAct.DeleteB { node: node })
+    }
+    out.push(RichTextAct.MarkA)
+    out.push(RichTextAct.MarkB)
+    out.push(RichTextAct.UnmarkA)
+    out.push(RichTextAct.UnmarkB)
+    out.push(RichTextAct.MergeAB)
+    out.push(RichTextAct.MergeBA)
+}
+
+priv fn broken_rtext_step(s: RichTextState, a: RichTextAct) -> Option<RichTextState> {
+    match a {
+        RichTextAct.MergeAB => Option.Some(broken_rtext_pack(
+            broken_rtext_merge(s.a, s.b),
+            s.b,
+            true,
+            s.b_got_a,
+        )),
+        RichTextAct.MergeBA => Option.Some(broken_rtext_pack(
+            s.a,
+            broken_rtext_merge(s.b, s.a),
+            s.a_got_b,
+            true,
+        )),
+        _ => rtext_step(s, a),
+    }
+}
+
+priv fn broken_rtext_canonical(rt: fibrine.richtext.RichText) -> bool {
+    for i in 1..rt.marks.len() {
+        if rt.marks[i - 1u64].id >= rt.marks[i].id { return false }
+    }
+    for i in 1..rt.removed.len() {
+        if rt.removed[i - 1u64] >= rt.removed[i] { return false }
+    }
+    for m in rt.marks {
+        for id in rt.removed {
+            if m.id == id { return false }
+        }
+    }
+    true
+}
+
+priv fn broken_rtext_check(s: RichTextState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.richtext.RichText = broken_rtext_merge(s.a, s.b)
+    let ba: fibrine.richtext.RichText = broken_rtext_merge(s.b, s.a)
+    if !fibrine.richtext.RichText.same(ab, ba) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("commutativity")))
+    }
+    if !fibrine.richtext.RichText.same(broken_rtext_merge(s.a, s.a), s.a)
+        || !fibrine.richtext.RichText.same(broken_rtext_merge(s.b, s.b), s.b) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("idempotence")))
+    }
+    if !fibrine.richtext.RichText.same(
+        broken_rtext_merge(ab, s.a),
+        broken_rtext_merge(s.a, ba),
+    ) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && !fibrine.richtext.RichText.same(s.a, s.b) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("convergence")))
+    }
+    if !broken_rtext_canonical(s.a) || !broken_rtext_canonical(s.b) || !broken_rtext_canonical(ab) {
+        broken.push(verify.FailureId.invariant("richtext", verify.FailureKind.Custom("canonical")))
+    }
+}
+
+impl verify.Model<RichTextState, RichTextAct> for BrokenRichTextModel {
+    fn init(_m: Self, mut out: Vec<RichTextState>) {
+        out.push(RichTextState {
+            a: fibrine.richtext.RichText.new_agent(1u32),
+            b: fibrine.richtext.RichText.new_agent(2u32),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: RichTextState, mut out: Vec<RichTextAct>) { broken_rtext_choices(mut out) }
+    fn step(_m: Self, s: RichTextState, a: RichTextAct) -> Option<RichTextState> { broken_rtext_step(s, a) }
+    fn check(_m: Self, s: RichTextState, mut broken: Vec<verify.FailureId>) { broken_rtext_check(s, mut broken) }
+}
+
+test "mutation gate: DocMap left-biased scalar merge (ignores stamps) is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenDocLeftModel, DocState, DocAct>(BrokenDocLeftModel {})
+    let proof = sp.try_explore(.{ name: "broken-doc-left" }).verdict
+    let verdict = verify.breaks("docmap-left-scalar", proof, .{ op: .Some("docmap"), kind: .Some(verify.FailureKind.Custom("commutativity")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: DocMap cross-kind container merge is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenDocCrossModel, DocState, DocAct>(BrokenDocCrossModel {})
+    let proof = sp.try_explore(.{ name: "broken-doc-cross" }).verdict
+    let verdict = verify.breaks("docmap-cross-kind", proof, .{ op: .Some("docmap"), kind: .Some(verify.FailureKind.Custom("commutativity")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: RichText merge that drops tombstones is Caught by verify.breaks" {
+    let sp = verify.spec<BrokenRichTextModel, RichTextState, RichTextAct>(BrokenRichTextModel {})
+    let proof = sp.try_explore(.{ name: "broken-richtext-tombstones" }).verdict
+    let verdict = verify.breaks("richtext-tombstone-loss", proof, .{ op: .Some("richtext"), kind: .Some(verify.FailureKind.Custom("canonical")) })
+    verify.BreakVerdict.assert_caught(verdict)
+}

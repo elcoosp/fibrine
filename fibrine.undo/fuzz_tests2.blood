@@ -1,0 +1,368 @@
+namespace fibrine.undo
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fu2_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn fu2_text(salt: u64) -> str {
+    let units: Vec<str> = ["a", "b", "c", "d", "e", "f"]
+    let parts: Vec<str> = []
+    let cur: Vec<u64> = [fu2_next(salt + 9u64)]
+    let n: u64 = 1u64 + (cur[0] % 4u64)
+    for _j in 0..n {
+        cur[0] = fu2_next(cur[0])
+        parts.push(units[cur[0] % units.len()].clone())
+    }
+    std.text.join(parts, "")
+}
+
+/// Oracle cell: `live` mirrors the node's `deleted` flag (`true` = not deleted), `tomb` mirrors
+/// membership in the sequence's tombstone list. Visibility is `live && !tomb`.
+@derive(Copy, Eq)
+priv struct Fu2Cell {
+    id: fibrine.core.OpId
+    live: bool
+    tomb: bool
+}
+
+priv fn fu2_lookup(cells: [Fu2Cell], id: fibrine.core.OpId) -> Fu2Cell {
+    for c in cells {
+        if c.id == id { return c }
+    }
+    Fu2Cell { id: id, live: false, tomb: false }
+}
+
+priv fn fu2_set(mut cells: Vec<Fu2Cell>, id: fibrine.core.OpId, live: bool, tomb: bool) {
+    for i in 0..cells.len() {
+        if cells[i].id == id {
+            cells[i].live = live
+            cells[i].tomb = tomb
+            return
+        }
+    }
+    cells.push(Fu2Cell { id: id, live: live, tomb: tomb })
+}
+
+/// Oracle merge: flags fold with OR (`live` with AND), tombstones with union.
+priv fn fu2_merge(mut cells: Vec<Fu2Cell>, other: [Fu2Cell]) {
+    for o in other {
+        let idx: Option<u64> = Option.None
+        for i in 0..cells.len() {
+            if cells[i].id == o.id { idx = Option.Some(i) }
+        }
+        match idx {
+            Option.Some(i) => {
+                cells[i].live = cells[i].live && o.live
+                cells[i].tomb = cells[i].tomb || o.tomb
+            },
+            Option.None => cells.push(o),
+        }
+    }
+}
+
+priv fn fu2_expected(r: fibrine.text.FugueReplica, cells: [Fu2Cell]) -> str {
+    let bytes: Vec<u8> = []
+    for c in r.fugue.chars {
+        let cell: Fu2Cell = fu2_lookup(cells, c.id)
+        if cell.live && !cell.tomb { bytes.push(c.ch.to_u8()) }
+    }
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// Tombstones sorted strictly ascending and matching the oracle's tombstone set.
+priv fn fu2_tombs_check(tombs: [fibrine.core.OpId], cells: [Fu2Cell]) {
+    for i in 1..tombs.len() {
+        assert tombs[i - 1u64] < tombs[i]
+    }
+    for c in cells {
+        let has: bool = false
+        for t in tombs {
+            if t == c.id { has = true }
+        }
+        assert has == c.tomb
+    }
+    for t in tombs {
+        assert fu2_lookup(cells, t).tomb
+    }
+}
+
+priv fn fu2_pop(mut xs: Vec<UndoGroup>) -> Option<UndoGroup> {
+    try { Option.Some(xs.pop()?) } catch { std.NotFound { .. } => Option.None }
+}
+
+priv fn fu2_ids(r: fibrine.text.FugueReplica) -> Vec<fibrine.core.OpId> {
+    let ids: Vec<fibrine.core.OpId> = []
+    for c in r.fugue.chars { ids.push(c.id) }
+    ids
+}
+
+test "undo fuzz2: undo after a remote merge restores only the local edit" {
+    let rep: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let rem: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let mirror: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(9u32)
+    let s: UndoStack = UndoStack.new()
+
+    let ops1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep, 0u64, "abc")
+    UndoStack.record_fugue_insert(mut s, ops1)
+    fibrine.text.FugueReplica.apply(mut mirror, ops1)
+    let ops2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rem, 0u64, "XY")
+    fibrine.text.FugueReplica.apply(mut mirror, ops2)
+
+    // Remote state arrives after the local edit through a full state merge.
+    fibrine.text.FugueReplica.merge_from(mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
+    let full: str = fibrine.text.FugueReplica.text(mirror)
+    assert fibrine.text.FugueReplica.text(rep) == full
+    assert fibrine.text.FugueReplica.len(rep) == 5u64
+
+    let touched: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut rep)
+    assert touched.len() == 3u64
+    assert fibrine.text.FugueReplica.len(rep) == 2u64
+    assert fibrine.text.FugueReplica.text(rep) == "XY"
+    assert !UndoStack.can_undo(s)
+    assert UndoStack.can_redo(s)
+
+    // The remote replica never saw the local character or the local undo.
+    assert fibrine.text.FugueReplica.text(rem) == "XY"
+    let merged: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+        fibrine.text.Fugue.duplicate(rep.fugue), fibrine.text.Fugue.duplicate(rem.fugue))
+    assert merged == fibrine.text.Fugue.merge(
+        fibrine.text.Fugue.duplicate(rem.fugue), fibrine.text.Fugue.duplicate(rep.fugue))
+
+    // Redo brings the local block back on top of the merged state.
+    let redone: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut rep)
+    assert redone.len() == 3u64
+    assert fibrine.text.FugueReplica.text(rep) == full
+    assert UndoStack.can_undo(s)
+    assert !UndoStack.can_redo(s)
+    assert rep.fugue.tombstones.len() == 0u64
+}
+
+test "undo fuzz2: undo of a local delete after a remote merge keeps remote edits" {
+    let rep: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let rem: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let mirror: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(9u32)
+    let s: UndoStack = UndoStack.new()
+
+    let ins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep, 0u64, "hello")
+    UndoStack.record_fugue_insert(mut s, ins)
+    fibrine.text.FugueReplica.apply(mut mirror, ins)
+    let del: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rep, 1u64, 3u64)
+    UndoStack.record_fugue_delete(mut s, del)
+    assert fibrine.text.FugueReplica.text(rep) == "ho"
+
+    let rops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rem, 0u64, "Z")
+    fibrine.text.FugueReplica.apply(mut mirror, rops)
+    fibrine.text.FugueReplica.merge_from(mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
+    assert fibrine.text.FugueReplica.len(rep) == 3u64
+
+    let touched: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut rep)
+    assert touched.len() == 3u64
+    assert fibrine.text.FugueReplica.text(rep) == fibrine.text.FugueReplica.text(mirror)
+    assert fibrine.text.FugueReplica.len(rep) == 6u64
+
+    let redone: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut rep)
+    assert redone.len() == 3u64
+    assert fibrine.text.FugueReplica.len(rep) == 3u64
+    assert rep.fugue.tombstones.len() == 3u64
+}
+
+test "undo fuzz2: a new edit after undo clears redo" {
+    let rep: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let ops1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep, 0u64, "abc")
+    UndoStack.record_fugue_insert(mut s, ops1)
+    let t1: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut rep)
+    assert t1.len() == 3u64
+    assert fibrine.text.FugueReplica.text(rep) == ""
+    assert UndoStack.can_redo(s)
+    assert !UndoStack.can_undo(s)
+
+    // A new local edit clears the redo stack, so redo becomes a no-op.
+    let ops2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep, 0u64, "z")
+    UndoStack.record_fugue_insert(mut s, ops2)
+    assert !UndoStack.can_redo(s)
+    assert s.redo_groups.len() == 0u64
+    let t2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut rep)
+    assert t2.len() == 0u64
+    assert fibrine.text.FugueReplica.text(rep) == "z"
+
+    // Same rule after undoing a local delete, then recording an insert.
+    let rep2: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(3u32)
+    let s2: UndoStack = UndoStack.new()
+    let a: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep2, 0u64, "abc")
+    UndoStack.record_fugue_insert(mut s2, a)
+    let d: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rep2, 0u64, 1u64)
+    UndoStack.record_fugue_delete(mut s2, d)
+    let t3: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s2, mut rep2)
+    assert t3.len() == 1u64
+    assert fibrine.text.FugueReplica.text(rep2) == "abc"
+    assert UndoStack.can_redo(s2)
+    let b: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep2, 3u64, "d")
+    UndoStack.record_fugue_insert(mut s2, b)
+    assert !UndoStack.can_redo(s2)
+    assert UndoStack.redo_fugue(mut s2, mut rep2).len() == 0u64
+    assert fibrine.text.FugueReplica.text(rep2) == "abcd"
+
+    // Empty stacks are safe no-ops.
+    let empty: UndoStack = UndoStack.new()
+    assert UndoStack.undo_fugue(mut empty, mut rep2).len() == 0u64
+    assert UndoStack.redo_fugue(mut empty, mut rep2).len() == 0u64
+    assert fibrine.text.FugueReplica.text(rep2) == "abcd"
+    assert s.undo_groups.len() == 1u64
+    assert s2.undo_groups.len() == 2u64
+}
+
+test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (seed: u64) {
+    let st: Vec<u64> = [fu2_next(seed + 157u64)]
+    let rep: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let rem: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let s: UndoStack = UndoStack.new()
+    let cells: Vec<Fu2Cell> = []
+    let rcells: Vec<Fu2Cell> = []
+    let my_undo: Vec<UndoGroup> = []
+    let my_redo: Vec<UndoGroup> = []
+    st[0] = fu2_next(st[0])
+    let steps: u64 = 50u64 + (st[0] % 50u64)
+
+    for _step in 0..steps {
+        st[0] = fu2_next(st[0])
+        let kind: u64 = st[0] % 10u64
+        if kind <= 1u64 {
+            // Local insert or delete, always clearing redo.
+            st[0] = fu2_next(st[0])
+            let len: u64 = fibrine.text.FugueReplica.len(rep)
+            let at: u64 = st[0] % (len + 3u64)
+            let g: UndoGroup = if kind == 0u64 {
+                let ops: Vec<fibrine.text.FugueOp> =
+                    fibrine.text.FugueReplica.insert(mut rep, at, fu2_text(st[0]))
+                UndoStack.record_fugue_insert(mut s, ops)
+                let ids: Vec<fibrine.core.OpId> = []
+                for op in ops {
+                    match op {
+                        fibrine.text.FugueOp.Insert { id, .. } => {
+                            ids.push(id)
+                            fu2_set(mut cells, id, true, false)
+                        },
+                        _ => (),
+                    }
+                }
+                UndoGroup { inserts: ids, deletes: Vec.new<fibrine.core.OpId>() }
+            } else {
+                st[0] = fu2_next(st[0])
+                let count: u64 = 1u64 + (st[0] % 3u64)
+                let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rep, at, count)
+                UndoStack.record_fugue_delete(mut s, ops)
+                let ids: Vec<fibrine.core.OpId> = []
+                for op in ops {
+                    match op {
+                        fibrine.text.FugueOp.Delete { target } => {
+                            ids.push(target)
+                            fu2_set(mut cells, target, false, false)
+                        },
+                        _ => (),
+                    }
+                }
+                UndoGroup { inserts: Vec.new<fibrine.core.OpId>(), deletes: ids }
+            }
+            my_undo.push(g)
+            my_redo.clear()
+            assert !UndoStack.can_redo(s)
+            assert s.redo_groups.len() == 0u64
+            assert s.undo_groups.len() == my_undo.len()
+        } else if kind <= 3u64 {
+            // Remote insert or delete on the other replica.
+            st[0] = fu2_next(st[0])
+            let len: u64 = fibrine.text.FugueReplica.len(rem)
+            let at: u64 = st[0] % (len + 3u64)
+            if kind == 2u64 {
+                let ops: Vec<fibrine.text.FugueOp> =
+                    fibrine.text.FugueReplica.insert(mut rem, at, fu2_text(st[0]))
+                for op in ops {
+                    match op {
+                        fibrine.text.FugueOp.Insert { id, .. } => fu2_set(mut rcells, id, true, false),
+                        _ => (),
+                    }
+                }
+            } else {
+                st[0] = fu2_next(st[0])
+                let count: u64 = 1u64 + (st[0] % 3u64)
+                let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rem, at, count)
+                for op in ops {
+                    match op {
+                        fibrine.text.FugueOp.Delete { target } => fu2_set(mut rcells, target, false, false),
+                        _ => (),
+                    }
+                }
+            }
+        } else if kind <= 5u64 {
+            // State merge from the remote replica into the local one.
+            fibrine.text.FugueReplica.merge_from(
+                mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
+            fu2_merge(mut cells, rcells)
+        } else if kind == 6u64 {
+            // Reverse merge: the remote replica absorbs local state (including undo tombstones).
+            fibrine.text.FugueReplica.merge_from(
+                mut rem, fibrine.text.Fugue.duplicate(rep.fugue))
+            fu2_merge(mut rcells, cells)
+        } else if kind <= 8u64 {
+            let before: Vec<fibrine.core.OpId> = fu2_ids(rep)
+            let _touched: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut rep)
+            let after: Vec<fibrine.core.OpId> = fu2_ids(rep)
+            assert before == after
+            let popped: Option<UndoGroup> = fu2_pop(mut my_undo)
+            match popped {
+                Option.Some(g) => {
+                    for id in g.inserts { fu2_set(mut cells, id, false, true) }
+                    for id in g.deletes { fu2_set(mut cells, id, true, false) }
+                    my_redo.push(g)
+                },
+                Option.None => (),
+            }
+            // Undo after a remote merge is the common interleaving: merge right after undoing.
+            if kind == 8u64 {
+                fibrine.text.FugueReplica.merge_from(
+                    mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
+                fu2_merge(mut cells, rcells)
+            }
+        } else {
+            let before: Vec<fibrine.core.OpId> = fu2_ids(rep)
+            let _touched: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut rep)
+            let after: Vec<fibrine.core.OpId> = fu2_ids(rep)
+            assert before == after
+            let popped: Option<UndoGroup> = fu2_pop(mut my_redo)
+            match popped {
+                Option.Some(g) => {
+                    for id in g.inserts { fu2_set(mut cells, id, true, false) }
+                    for id in g.deletes { fu2_set(mut cells, id, false, true) }
+                    my_undo.push(g)
+                },
+                Option.None => (),
+            }
+            // Redo on top of a freshly merged remote state.
+            if st[0] % 2u64 == 0u64 {
+                fibrine.text.FugueReplica.merge_from(
+                    mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
+                fu2_merge(mut cells, rcells)
+            }
+        }
+
+        assert s.undo_groups == my_undo
+        assert s.redo_groups == my_redo
+        assert UndoStack.can_undo(s) == (my_undo.len() > 0u64)
+        assert UndoStack.can_redo(s) == (my_redo.len() > 0u64)
+        let expected: str = fu2_expected(rep, cells)
+        assert fibrine.text.FugueReplica.text(rep) == expected
+        assert fibrine.text.FugueReplica.len(rep) == expected.len()
+        fu2_tombs_check(rep.fugue.tombstones, cells)
+        let m: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+            fibrine.text.Fugue.duplicate(rep.fugue), fibrine.text.Fugue.duplicate(rep.fugue))
+        assert m == rep.fugue
+        let ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+            fibrine.text.Fugue.duplicate(rep.fugue), fibrine.text.Fugue.duplicate(rem.fugue))
+        let ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+            fibrine.text.Fugue.duplicate(rem.fugue), fibrine.text.Fugue.duplicate(rep.fugue))
+        assert ab == ba
+    }
+}

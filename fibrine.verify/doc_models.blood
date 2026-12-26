@@ -1,0 +1,194 @@
+/// fibrine.verify — convergence model for `fibrine.doc.DocMap`.
+///
+/// Two replicas of a document over a fixed small universe: two keys (`k` for scalars, `c` for
+/// containers), two stamps per replica, two scalar values per kind, one nested map, and a
+/// collaborative text over two fixed nodes. Actions write on either replica or merge in either
+/// direction; the invariants are the merge laws plus convergence.
+namespace fibrine.verify
+
+/// Character node `n` of the fixed two-node text universe.
+priv fn doc_text_node(n: u8) -> fibrine.text.RgaChar {
+    let root: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    match n {
+        0u8 => fibrine.text.RgaChar { id: root, origin: Option.None, ch: 97u32, deleted: false },
+        _ => fibrine.text.RgaChar {
+            id: fibrine.core.OpId.new(1u32, 2u64, 2u64),
+            origin: Option.Some(root),
+            ch: 98u32,
+            deleted: false,
+        },
+    }
+}
+
+priv fn doc_text_rga(n: u8) -> fibrine.text.Rga {
+    let r: fibrine.text.Rga = fibrine.text.Rga.new()
+    fibrine.text.Rga.integrate(mut r, doc_text_node(0u8))
+    if n != 0u8 {
+        fibrine.text.Rga.integrate(mut r, doc_text_node(1u8))
+    }
+    r
+}
+
+priv fn doc_stamp(time: u8, agent: u32) -> fibrine.core.Stamp {
+    fibrine.core.Stamp.new(time.to_u64(), agent)
+}
+
+priv fn doc_set_map(mut m: fibrine.doc.DocMap, time: u8, agent: u32) {
+    let stamp: fibrine.core.Stamp = doc_stamp(time, agent)
+    let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_int(mut nested, "i", 1i64, stamp)
+    fibrine.doc.DocMap.set_map(mut m, "c", nested, stamp)
+}
+
+@derive(Eq, Hash)
+pub struct DocState {
+    pub a: fibrine.doc.DocMap
+    pub b: fibrine.doc.DocMap
+    pub a_got_b: bool
+    pub b_got_a: bool
+}
+
+@derive(Copy, Eq, Hash)
+pub enum DocAct {
+    SetIntA { value: i64, time: u8 }
+    SetIntB { value: i64, time: u8 }
+    SetStrA { flavor: u8, time: u8 }
+    SetStrB { flavor: u8, time: u8 }
+    SetMapA { time: u8 }
+    SetMapB { time: u8 }
+    SetTextA { node: u8, time: u8 }
+    SetTextB { node: u8, time: u8 }
+    MergeAB
+    MergeBA
+}
+
+@derive(Copy)
+pub struct DocModel {}
+
+impl verify.Named<DocAct> for DocModel {
+    fn action_name(_m: Self, a: DocAct) -> str {
+        match a {
+            DocAct.SetIntA { value, time } => "setIntA ${value}@t${time}",
+            DocAct.SetIntB { value, time } => "setIntB ${value}@t${time}",
+            DocAct.SetStrA { flavor, time } => "setStrA ${flavor}@t${time}",
+            DocAct.SetStrB { flavor, time } => "setStrB ${flavor}@t${time}",
+            DocAct.SetMapA { time } => "setMapA @t${time}",
+            DocAct.SetMapB { time } => "setMapB @t${time}",
+            DocAct.SetTextA { node, time } => "setTextA ${node}@t${time}",
+            DocAct.SetTextB { node, time } => "setTextB ${node}@t${time}",
+            DocAct.MergeAB => "mergeAB",
+            DocAct.MergeBA => "mergeBA",
+        }
+    }
+}
+
+pub fn doc_step(s: DocState, a: DocAct) -> Option<DocState> {
+    match a {
+        DocAct.SetIntA { value, time } => {
+            let na: fibrine.doc.DocMap = s.a.clone()
+            fibrine.doc.DocMap.set_int(mut na, "k", value, doc_stamp(time, 1u32))
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        DocAct.SetIntB { value, time } => {
+            let nb: fibrine.doc.DocMap = s.b.clone()
+            fibrine.doc.DocMap.set_int(mut nb, "k", value, doc_stamp(time, 2u32))
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        DocAct.SetStrA { flavor, time } => {
+            let na: fibrine.doc.DocMap = s.a.clone()
+            let text: str = if flavor == 0u8 { "a" } else { "b" }
+            fibrine.doc.DocMap.set_str(mut na, "k", text, doc_stamp(time, 1u32))
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        DocAct.SetStrB { flavor, time } => {
+            let nb: fibrine.doc.DocMap = s.b.clone()
+            let text: str = if flavor == 0u8 { "a" } else { "b" }
+            fibrine.doc.DocMap.set_str(mut nb, "k", text, doc_stamp(time, 2u32))
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        DocAct.SetMapA { time } => {
+            let na: fibrine.doc.DocMap = s.a.clone()
+            doc_set_map(mut na, time, 1u32)
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        DocAct.SetMapB { time } => {
+            let nb: fibrine.doc.DocMap = s.b.clone()
+            doc_set_map(mut nb, time, 2u32)
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        DocAct.SetTextA { node, time } => {
+            let na: fibrine.doc.DocMap = s.a.clone()
+            fibrine.doc.DocMap.set_text(mut na, "c", doc_text_rga(node), doc_stamp(time, 1u32))
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+        },
+        DocAct.SetTextB { node, time } => {
+            let nb: fibrine.doc.DocMap = s.b.clone()
+            fibrine.doc.DocMap.set_text(mut nb, "c", doc_text_rga(node), doc_stamp(time, 2u32))
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+        },
+        DocAct.MergeAB => Option.Some(DocState {
+            a: fibrine.doc.DocMap.merge(s.a, s.b),
+            b: s.b.clone(),
+            a_got_b: true,
+            b_got_a: s.b_got_a,
+        }),
+        DocAct.MergeBA => Option.Some(DocState {
+            a: s.a.clone(),
+            b: fibrine.doc.DocMap.merge(s.b, s.a),
+            a_got_b: s.a_got_b,
+            b_got_a: true,
+        }),
+    }
+}
+
+pub fn doc_choices(mut out: Vec<DocAct>) {
+    out.push(DocAct.SetIntA { value: 0i64, time: 1u8 })
+    out.push(DocAct.SetIntA { value: 1i64, time: 2u8 })
+    out.push(DocAct.SetIntB { value: 0i64, time: 1u8 })
+    out.push(DocAct.SetIntB { value: 1i64, time: 2u8 })
+    out.push(DocAct.SetStrA { flavor: 0u8, time: 1u8 })
+    out.push(DocAct.SetStrA { flavor: 1u8, time: 2u8 })
+    out.push(DocAct.SetStrB { flavor: 0u8, time: 1u8 })
+    out.push(DocAct.SetStrB { flavor: 1u8, time: 2u8 })
+    for time: u8 in 1..3u8 {
+        out.push(DocAct.SetMapA { time: time })
+        out.push(DocAct.SetMapB { time: time })
+    }
+    for node: u8 in 0..2u8 {
+        out.push(DocAct.SetTextA { node: node, time: node + 1u8 })
+        out.push(DocAct.SetTextB { node: node, time: node + 1u8 })
+    }
+    out.push(DocAct.MergeAB)
+    out.push(DocAct.MergeBA)
+}
+
+pub fn doc_check(s: DocState, mut broken: Vec<verify.FailureId>) {
+    let ab: fibrine.doc.DocMap = fibrine.doc.DocMap.merge(s.a, s.b)
+    let ba: fibrine.doc.DocMap = fibrine.doc.DocMap.merge(s.b, s.a)
+    if ab != ba {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("commutativity")))
+    }
+    if fibrine.doc.DocMap.merge(s.a, s.a) != s.a || fibrine.doc.DocMap.merge(s.b, s.b) != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("idempotence")))
+    }
+    if fibrine.doc.DocMap.merge(ab, s.a) != fibrine.doc.DocMap.merge(s.a, ba) {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("associativity")))
+    }
+    if s.a_got_b && s.b_got_a && s.a != s.b {
+        broken.push(verify.FailureId.invariant("docmap", verify.FailureKind.Custom("convergence")))
+    }
+}
+
+impl verify.Model<DocState, DocAct> for DocModel {
+    fn init(_m: Self, mut out: Vec<DocState>) {
+        out.push(DocState {
+            a: fibrine.doc.DocMap.new(),
+            b: fibrine.doc.DocMap.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: DocState, mut out: Vec<DocAct>) { doc_choices(mut out) }
+    fn step(_m: Self, s: DocState, a: DocAct) -> Option<DocState> { doc_step(s, a) }
+    fn check(_m: Self, s: DocState, mut broken: Vec<verify.FailureId>) { doc_check(s, mut broken) }
+}

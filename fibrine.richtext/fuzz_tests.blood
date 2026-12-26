@@ -1,0 +1,261 @@
+namespace fibrine.richtext
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fzr_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// A random string of 1..4 characters, including multi-byte scalars.
+priv fn fzr_text(st: u64) -> str {
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "z"]
+    let parts: Vec<str> = []
+    let cur: Vec<u64> = [fzr_next(st + 5u64)]
+    let n: u64 = 1u64 + (cur[0] % 4u64)
+    for _j in 0..n {
+        cur[0] = fzr_next(cur[0])
+        parts.push(units[cur[0] % units.len()].clone())
+    }
+    std.text.join(parts, "")
+}
+
+/// A random mark covering every variant, including payload marks.
+priv fn fzr_mark(st: u64) -> Mark {
+    let k: u64 = st % 4u64
+    if k == 0u64 {
+        Mark.Bold
+    } else if k == 1u64 {
+        Mark.Italic
+    } else if k == 2u64 {
+        Mark.Link { href: "h${st % 7u64}" }
+    } else {
+        Mark.Comment { id: "c${st % 5u64}" }
+    }
+}
+
+/// Canonical-shape and span/marks_at consistency invariants, checked on every reached state.
+priv fn fzr_check(rt: RichText) {
+    for i in 1..rt.marks.len() {
+        assert rt.marks[i - 1u64].id < rt.marks[i].id
+    }
+    for i in 1..rt.removed.len() {
+        assert rt.removed[i - 1u64] < rt.removed[i]
+    }
+    for m in rt.marks {
+        for t in rt.removed {
+            assert m.id != t
+        }
+    }
+    let spans: Vec<Span> = RichText.spans(rt)
+    let len: u64 = RichText.len(rt)
+    for i in 0..spans.len() {
+        assert spans[i].start < spans[i].end
+        assert spans[i].end <= len
+        if i > 0u64 {
+            assert spans[i - 1u64].id < spans[i].id
+        }
+    }
+    // marks_at must equal the spans covering each visible index, in mark id order.
+    for pos in 0..len {
+        let expected: Vec<Mark> = []
+        for s in spans {
+            if pos >= s.start && pos < s.end {
+                expected.push(s.mark.clone())
+            }
+        }
+        assert RichText.marks_at(rt, pos) == expected
+    }
+    assert RichText.marks_at(rt, len).len() == 0u64
+}
+
+/// Merge laws on two reached states: commutativity, idempotence, associativity.
+priv fn fzr_merge_laws(a: RichText, b: RichText) {
+    let ab: RichText = RichText.merge(a, b)
+    let ba: RichText = RichText.merge(b, a)
+    assert RichText.same(ab, ba)
+    assert RichText.same(RichText.merge(a, a), a)
+    assert RichText.same(RichText.merge(b, b), b)
+    assert RichText.same(RichText.merge(ab, a), RichText.merge(a, ba))
+}
+
+test "richtext fuzz: random mark, insert, delete and merge schedules on two replicas converge" (seed: u64) {
+    let st: Vec<u64> = [fzr_next(seed + 17u64)]
+    let reps: Vec<RichText> = [RichText.new_agent(1u32), RichText.new_agent(2u32)]
+    let all_ops: Vec<fibrine.text.TextOp> = []
+    st[0] = fzr_next(st[0])
+    let steps: u64 = 30u64 + (st[0] % 30u64)
+
+    for step in 0..steps {
+        st[0] = fzr_next(st[0])
+        let ri: u64 = st[0] % 2u64
+        let oi: u64 = 1u64 - ri
+        let rt: RichText = reps[ri].clone()
+        let agent: u32 = rt.agent
+        st[0] = fzr_next(st[0])
+        let kind: u64 = st[0] % 10u64
+
+        if kind <= 2u64 {
+            st[0] = fzr_next(st[0])
+            let len: u64 = RichText.len(rt)
+            let at: u64 = st[0] % (len + 3u64)
+            let ops: Vec<fibrine.text.TextOp> = RichText.insert(mut rt, at, fzr_text(st[0]))
+            for o in ops { all_ops.push(o) }
+        } else if kind == 3u64 || kind == 4u64 {
+            st[0] = fzr_next(st[0])
+            let len: u64 = RichText.len(rt)
+            let at: u64 = st[0] % (len + 3u64)
+            st[0] = fzr_next(st[0])
+            let count: u64 = st[0] % 4u64
+            let ops: Vec<fibrine.text.TextOp> = RichText.delete(mut rt, at, count)
+            for o in ops { all_ops.push(o) }
+        } else if kind <= 6u64 {
+            st[0] = fzr_next(st[0])
+            let len: u64 = RichText.len(rt)
+            let s: u64 = st[0] % (len + 2u64)
+            st[0] = fzr_next(st[0])
+            let e: u64 = if st[0] % 4u64 == 0u64 { s } else { s + (st[0] % 5u64) + 1u64 }
+            let mk: Mark = fzr_mark(st[0])
+            let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(step + 1u64, agent)
+            let before: u64 = rt.marks.len()
+            match RichText.mark(mut rt, s, e, mk, stamp) {
+                Option.Some(op) => {
+                    if st[0] % 2u64 == 0u64 {
+                        let other: RichText = reps[oi].clone()
+                        RichText.apply_mark(mut other, op)
+                        reps[oi] = other
+                    }
+                },
+                Option.None => assert rt.marks.len() == before,
+            }
+        } else if kind == 7u64 {
+            if rt.marks.len() > 0u64 && st[0] % 2u64 == 0u64 {
+                st[0] = fzr_next(st[0])
+                let mid: fibrine.core.OpId = rt.marks[st[0] % rt.marks.len()].id
+                let _ = RichText.unmark(mut rt, mid)
+            } else {
+                let unknown: fibrine.core.OpId = fibrine.core.OpId.new(99u32, 999u64, 1u64)
+                let before: u64 = rt.removed.len()
+                assert !RichText.unmark(mut rt, unknown)
+                assert rt.removed.len() == before
+            }
+        } else if kind == 8u64 {
+            // Deliver a random subset of the recorded text operations, sometimes duplicated.
+            let batch: Vec<fibrine.text.TextOp> = []
+            for op in all_ops {
+                st[0] = fzr_next(st[0])
+                if st[0] % 3u64 != 0u64 { batch.push(op) }
+                if st[0] % 11u64 == 0u64 { batch.push(op) }
+            }
+            RichText.apply(mut rt, batch)
+        } else {
+            // LWW: replay a modified copy of a live mark under the same id on both replicas.
+            if rt.marks.len() > 0u64 {
+                st[0] = fzr_next(st[0])
+                let base: MarkOp = rt.marks[st[0] % rt.marks.len()].clone()
+                st[0] = fzr_next(st[0])
+                let newer: MarkOp = MarkOp {
+                    id: base.id,
+                    mark: fzr_mark(st[0]),
+                    start: base.start,
+                    end: base.end,
+                    stamp: fibrine.core.Stamp.new(base.stamp.time + 1u64, base.stamp.agent),
+                }
+                RichText.apply_mark(mut rt, newer)
+                let other: RichText = reps[oi].clone()
+                RichText.apply_mark(mut other, base)
+                RichText.apply_mark(mut other, newer)
+                reps[oi] = other
+            }
+        }
+        reps[ri] = rt
+
+        // Random state merge, sometimes one-way only.
+        st[0] = fzr_next(st[0])
+        let a: RichText = reps[0].clone()
+        let b: RichText = reps[1].clone()
+        fzr_merge_laws(a, b)
+        if st[0] % 4u64 == 0u64 {
+            reps[1] = RichText.merge(b, a)
+        } else if st[0] % 4u64 == 1u64 {
+            reps[0] = RichText.merge(a, b)
+        } else {
+            reps[0] = RichText.merge(a, b)
+            reps[1] = RichText.merge(b, a)
+        }
+        fzr_check(reps[0])
+        fzr_check(reps[1])
+    }
+
+    // Exchange full state both ways until both replicas hold the same replicated state.
+    for _round in 0..2 {
+        let a: RichText = reps[0].clone()
+        let b: RichText = reps[1].clone()
+        fzr_merge_laws(a, b)
+        reps[0] = RichText.merge(a, b)
+        reps[1] = RichText.merge(b, a)
+    }
+    assert RichText.same(reps[0], reps[1])
+    assert RichText.text(reps[0]) == RichText.text(reps[1])
+    assert RichText.spans(reps[0]) == RichText.spans(reps[1])
+    fzr_check(reps[0])
+    fzr_check(reps[1])
+}
+
+test "richtext fuzz edges: empty document, zero-length mark and unknown unmark" {
+    let empty: RichText = RichText.new()
+    assert RichText.len(empty) == 0u64
+    assert RichText.text(empty) == ""
+    assert RichText.spans(empty).len() == 0u64
+    assert RichText.marks_at(empty, 0u64).len() == 0u64
+    let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(1u64, 1u32)
+    assert RichText.mark(mut empty, 0u64, 1u64, Mark.Bold, stamp).is_none()
+    assert RichText.mark(mut empty, 0u64, 0u64, Mark.Bold, stamp).is_none()
+    assert empty.marks.len() == 0u64
+    let unknown: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 77u64, 1u64)
+    assert !RichText.unmark(mut empty, unknown)
+    assert empty.removed.len() == 0u64
+    let m: RichText = RichText.merge(empty, RichText.new())
+    assert RichText.same(m, empty)
+    assert RichText.merge(empty, empty) == empty
+
+    let rt: RichText = RichText.new_agent(3u32)
+    let ops: Vec<fibrine.text.TextOp> = RichText.insert(mut rt, 0u64, "abc")
+    assert ops.len() == 3u64
+    // Zero-length and out-of-range marks create nothing.
+    assert RichText.mark(mut rt, 0u64, 0u64, Mark.Bold, stamp).is_none()
+    assert RichText.mark(mut rt, 2u64, 2u64, Mark.Bold, stamp).is_none()
+    assert RichText.mark(mut rt, 3u64, 5u64, Mark.Bold, stamp).is_none()
+    assert RichText.mark(mut rt, 9u64, 12u64, Mark.Bold, stamp).is_none()
+    assert rt.marks.len() == 0u64
+    // An end past the document clamps to the last visible character.
+    let op_opt = RichText.mark(mut rt, 1u64, 99u64, Mark.Italic, stamp)
+    assert op_opt.is_some()
+    let mop: MarkOp = match op_opt {
+        Option.Some(o) => o,
+        Option.None => MarkOp { id: unknown, mark: Mark.Bold, start: unknown, end: unknown, stamp: stamp },
+    }
+    assert rt.marks.len() == 1u64
+    let spans: Vec<Span> = RichText.spans(rt)
+    assert spans.len() == 1u64
+    assert spans[0].start == 1u64 && spans[0].end == 3u64
+    // Zero-width and past-the-end deletes are no-ops.
+    assert RichText.delete(mut rt, 0u64, 0u64).len() == 0u64
+    assert RichText.delete(mut rt, 99u64, 3u64).len() == 0u64
+    assert RichText.text(rt) == "abc"
+    // Unmarking a live mark succeeds once; repeating the unknown unmark is a no-op.
+    let mid: fibrine.core.OpId = rt.marks[0u64].id
+    assert RichText.unmark(mut rt, mid)
+    let removed_len: u64 = rt.removed.len()
+    assert !RichText.unmark(mut rt, mid)
+    assert rt.removed.len() == removed_len
+    // The tombstone wins over a live copy from another replica.
+    let other: RichText = RichText.new_agent(4u32)
+    RichText.apply(mut other, ops)
+    RichText.apply_mark(mut other, mop)
+    assert RichText.spans(other).len() == 1u64
+    let merged: RichText = RichText.merge(rt, other)
+    assert RichText.spans(merged).len() == 0u64
+    fzr_check(rt)
+    fzr_check(other)
+    fzr_check(merged)
+}

@@ -1,0 +1,146 @@
+namespace fibrine.persist
+
+priv fn pz_mk(agent: u32, seq: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(agent, seq, seq), std.bytes.of_str("payload-${agent}-${seq}"))
+    log
+}
+
+priv fn pz_put(dir: str, key: str, body: [u8]) -> () needs { std.sys.Fs } fails { kv.Error } {
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let failed: Option<kv.Error> = try {
+        kv.KvDb.put(mut db, k.view_of(), body)?
+        Option<kv.Error>.None
+    } catch { e => Option<kv.Error>.Some { value: e } }
+    match failed {
+        Option.Some { value } => {
+            kv.KvDb.close_quiet(move db)
+            fail value
+        },
+        Option.None => {
+            kv.KvDb.close(move db)?
+        },
+    }
+}
+
+priv fn pz_get(dir: str, key: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { kv.Error } {
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let fetched: Option<Vec<u8>> = try {
+        kv.KvDb.get(mut db, k.view_of())?
+    } catch { e => {
+        kv.KvDb.close_quiet(move db)
+        fail e
+    } }
+    kv.KvDb.close(move db)?
+    fetched
+}
+
+/// Classify a `load_log` failure tag: `"ok"` or the error variant name.
+priv fn pz_status(dir: str, key: str) -> str needs { std.sys.Fs } {
+    try {
+        let _ = load_log(dir, key)?
+        "ok"
+    } catch {
+        fibrine.store.StoreError.BadMagic => "bad-magic",
+        fibrine.store.StoreError.BadVersion(_) => "bad-version",
+        fibrine.store.StoreError.Truncated => "truncated",
+        fibrine.store.StoreError.TrailingBytes => "trailing",
+        kv.Error.Corrupt => "kv-corrupt",
+        kv.Error.Io => "kv-io",
+        kv.Error.CommitUnknown => "kv-commit-unknown",
+        kv.Error.KeyOutOfOrder => "kv-key-order",
+        kv.Error.KeyTooLarge => "kv-key-large",
+        kv.Error.InvalidOption => "kv-invalid-option",
+        kv.Error.Locked => "kv-locked",
+        kv.Error.Poisoned => "kv-poisoned",
+        kv.Error.Exhausted => "kv-exhausted",
+        kv.Error.NotFound => "kv-not-found",
+        kv.Error.Usage => "kv-usage",
+    }
+}
+
+test "persist: save_log/load_log round-trips through the in-memory kv layer" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let log: fibrine.sync.OpLog = fibrine.sync.OpLog.merge(pz_mk(1u32, 1u64), pz_mk(2u32, 3u64))
+        save_log("/persist-basic", "oplog", log)?
+        let back: Option<fibrine.sync.OpLog> = load_log("/persist-basic", "oplog")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == log
+        assert fibrine.store.encode_log(value) == fibrine.store.encode_log(log)
+    }
+}
+
+test "persist: content address is unchanged after reload" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let log: fibrine.sync.OpLog = fibrine.sync.OpLog.merge(pz_mk(4u32, 2u64), pz_mk(1u32, 9u64))
+        save_log("/persist-digest", "oplog", log)?
+        let back: Option<fibrine.sync.OpLog> = load_log("/persist-digest", "oplog")?
+        let Option.Some { value } = back else { assert false; return }
+        assert fibrine.store.log_digest(value) == fibrine.store.log_digest(log)
+    }
+}
+
+test "persist: a missing key loads as none" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let none: Option<fibrine.sync.OpLog> = load_log("/persist-missing", "oplog")?
+        assert none is Option.None
+    }
+}
+
+test "persist: a later save overwrites the previous log" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let a: fibrine.sync.OpLog = pz_mk(1u32, 1u64)
+        let b: fibrine.sync.OpLog = pz_mk(4u32, 9u64)
+        save_log("/persist-overwrite", "oplog", a)?
+        save_log("/persist-overwrite", "oplog", b)?
+        let back: Option<fibrine.sync.OpLog> = load_log("/persist-overwrite", "oplog")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == b
+        assert value != a
+        assert fibrine.store.log_digest(value) == fibrine.store.log_digest(b)
+    }
+}
+
+test "persist: two keys in one database stay separate" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let a: fibrine.sync.OpLog = pz_mk(1u32, 1u64)
+        let b: fibrine.sync.OpLog = pz_mk(2u32, 2u64)
+        save_log("/persist-keys", "a", a)?
+        save_log("/persist-keys", "b", b)?
+        let back_a: Option<fibrine.sync.OpLog> = load_log("/persist-keys", "a")?
+        let back_b: Option<fibrine.sync.OpLog> = load_log("/persist-keys", "b")?
+        let Option.Some { value: va } = back_a else { assert false; return }
+        let Option.Some { value: vb } = back_b else { assert false; return }
+        assert va == a
+        assert vb == b
+    }
+}
+
+test "persist: the stored value is the canonical fibrine.store encoding" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let log: fibrine.sync.OpLog = pz_mk(3u32, 5u64)
+        save_log("/persist-raw", "oplog", log)?
+        let fetched: Option<Vec<u8>> = pz_get("/persist-raw", "oplog")?
+        let Option.Some { value } = fetched else { assert false; return }
+        assert value == fibrine.store.encode_log(log)
+    }
+}
+
+test "persist: corrupt stored bytes surface a decode error" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let garbage: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+        pz_put("/persist-corrupt", "oplog", garbage.view_of())?
+        assert pz_status("/persist-corrupt", "oplog") == "bad-magic"
+    }
+}
+
+test "persist: corrupt payload with a valid header is rejected as truncated" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        // A valid "FIBR" version-1 header claiming one record, then nothing.
+        let header: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8, 1u8, 0u8, 0u8, 0u8]
+        pz_put("/persist-corrupt-body", "oplog", header.view_of())?
+        assert pz_status("/persist-corrupt-body", "oplog") == "truncated"
+    }
+}

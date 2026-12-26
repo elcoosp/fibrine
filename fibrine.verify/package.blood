@@ -13,6 +13,7 @@ Package {
     deps: [
         Dep { name: "fibrine.core" }
         Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.doc" }
         Dep { name: "fibrine.richtext" }
         Dep { name: "fibrine.sync" }
         Dep { name: "fibrine.store" }

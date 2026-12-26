@@ -1,0 +1,45 @@
+namespace fibrine.persist
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// A random canonical log with unique operation ids.
+priv fn fz_random_log(salt: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let st: Vec<u64> = [fz_next(salt + 3u64)]
+    st[0] = fz_next(st[0])
+    let n: u64 = st[0] % 16u64
+    for i in 0..n {
+        st[0] = fz_next(st[0])
+        let agent: u32 = (1u64 + (st[0] % 4u64)).to_u32()
+        let seq: u64 = i + 1u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, i, seq)
+        st[0] = fz_next(st[0])
+        let plen: u64 = st[0] % 24u64
+        let payload: Vec<u8> = []
+        for _j in 0..plen {
+            st[0] = fz_next(st[0])
+            payload.push((st[0] % 256u64).to_u8())
+        }
+        fibrine.sync.OpLog.append(mut log, id, payload)
+    }
+    log
+}
+
+test "persist fuzz: seeded random logs round-trip through save/load" (seed: u64) {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for k in 0..6u64 {
+            let log: fibrine.sync.OpLog = fz_random_log(seed * 31u64 + k + 1u64)
+            let dir: str = "/persist-fuzz-${k}"
+            save_log(dir, "oplog", log)?
+            let back: Option<fibrine.sync.OpLog> = load_log(dir, "oplog")?
+            let Option.Some { value } = back else { assert false; return }
+            assert value == log
+            assert fibrine.store.encode_log(value) == fibrine.store.encode_log(log)
+            assert fibrine.store.log_digest(value) == fibrine.store.log_digest(log)
+        }
+    }
+}

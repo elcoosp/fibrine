@@ -32,6 +32,8 @@ A working, compiling example lives in [`examples/quickstart`](examples/quickstar
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round` |
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
 | `fibrine.store` | columnar (SoA) op-log encoding, BLAKE3 content address |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (caps: `.Fs`) |
+| `fibrine.wasm` | wasm32 cdylib + self-contained browser demo (`demo.html`) |
 | `fibrine.verify` | convergence models + exhaustive proofs (`pkg/verify`) |
 | `fibrine.obs` | deterministic merge workload + throughput bench |
 
@@ -61,6 +63,7 @@ a_got_b && b_got_a  =>  a == b        // converges
 | Fugue text sequence | `Proof.Proved` |
 | rich-text marks | `Proof.Proved` |
 | sync protocol linearizability | `Proof.Proved` |
+| DocMap | `Proof.Proved` |
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

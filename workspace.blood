@@ -2,5 +2,5 @@
 /// Members are the design layers of ARCHITECTURE.md; `fibrine.verify` holds the convergence proofs.
 Workspace {
     toolchain: "0.0.23"
-    members: ["fibrine.core", "fibrine.text", "fibrine.doc", "fibrine.sync", "fibrine.undo", "fibrine.store", "fibrine.verify", "fibrine.obs", "examples/quickstart", "fibrine.richtext", "fibrine.wasm"]
+    members: ["fibrine.core", "fibrine.text", "fibrine.doc", "fibrine.sync", "fibrine.undo", "fibrine.store", "fibrine.persist", "fibrine.verify", "fibrine.obs", "examples/quickstart", "fibrine.richtext", "fibrine.wasm"]
 }

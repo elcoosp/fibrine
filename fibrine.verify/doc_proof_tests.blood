@@ -1,0 +1,10 @@
+namespace fibrine.verify
+
+// Exhaustive proof for DocMap: LWW scalars, nested maps, collaborative text, and state merges in
+// either direction. A pass is Proof.Proved.
+
+test "convergence proof: DocMap" {
+    let sp = verify.spec<DocModel, DocState, DocAct>(DocModel {})
+    let space = sp.explore(.{ name: "docmap-convergence" })
+    assert space.states_len() > 100u64
+}

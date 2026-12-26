@@ -1,0 +1,16 @@
+/// fibrine.persist — durable op-log persistence on `pkg.kv` (LSM key/value engine).
+///
+/// Kept out of `fibrine.store` so the codec, the hash and `fibrine.verify` stay `caps: []`; only
+/// this capability-carrying driver declares `.Fs`.
+Package {
+    name: "fibrine.persist"
+    version: "0.1.0"
+    caps: [.Fs]
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.sync" }
+        Dep { name: "fibrine.store" }
+        Dep { name: "kv", source: .Blood, caps: [.Fs] }
+    ]
+}

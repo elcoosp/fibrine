@@ -1,0 +1,253 @@
+namespace fibrine.sync
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn fwh_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Decode status tag for a sync message frame.
+priv fn fwh_sync_status(bytes: [u8]) -> str {
+    try {
+        let _m: SyncMessage = decode_sync_message(bytes)?
+        "ok"
+    } catch {
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+    }
+}
+
+/// Decode status tag for a Fugue operation frame.
+priv fn fwh_fugue_status(bytes: [u8]) -> str {
+    try {
+        let _op: fibrine.text.FugueOp = decode_fugue_op(bytes)?
+        "ok"
+    } catch {
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+    }
+}
+
+/// `n` deterministic random bytes derived from `salt`.
+priv fn fwh_random(n: u64, salt: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let st: Vec<u64> = [fwh_next(salt + 11u64)]
+    for _i in 0..n {
+        st[0] = fwh_next(st[0])
+        out.push((st[0] % 256u64).to_u8())
+    }
+    out
+}
+
+/// A sync message header claiming `nclocks` clocks and `nops` operations.
+priv fn fwh_header(nclocks: u32, nops: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(0x46u8)
+    b.push_byte(0x49u8)
+    b.push_byte(0x42u8)
+    b.push_byte(0x57u8)
+    b.push_byte(1u8)
+    b.push_u32_le(nclocks)
+    b.push_u32_le(nops)
+    std.bytes.Bytes.into_vec(b)
+}
+
+/// A sync frame claiming one operation: agent 7, time 11, seq 3, payload length `plen`, then
+/// `payload` bytes.
+priv fn fwh_one_op_frame(plen: u32, payload: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = fwh_header(0u32, 1u32)
+    let cols: std.bytes.Bytes = std.bytes.Bytes.new()
+    cols.push_u32_le(7u32)
+    cols.push_u64_le(11u64)
+    cols.push_u64_le(3u64)
+    cols.push_u32_le(plen)
+    for x in std.bytes.Bytes.into_vec(cols) { out.push(x) }
+    for x in payload { out.push(x) }
+    out
+}
+
+test "wire hostile: empty, tiny and random buffers fail cleanly" (seed: u64) {
+    let empty: Vec<u8> = []
+    assert fwh_sync_status(empty) == "truncated"
+    assert fwh_fugue_status(empty) == "truncated"
+
+    for n in 1..=8u64 {
+        let zeros: Vec<u8> = []
+        let ones: Vec<u8> = []
+        for _i in 0..n {
+            zeros.push(0u8)
+            ones.push(0xffu8)
+        }
+        assert fwh_sync_status(zeros) == "truncated"
+        assert fwh_sync_status(ones) == "truncated"
+        for k in 0..6u64 {
+            let rnd: Vec<u8> = fwh_random(n, seed * 17u64 + k * 3u64 + n)
+            assert fwh_sync_status(rnd) == "truncated"
+            let fs: str = fwh_fugue_status(rnd)
+            assert fs == "truncated" || fs == "tag"
+        }
+    }
+}
+
+test "wire hostile: huge counts are rejected before any allocation" {
+    assert fwh_sync_status(fwh_header(4294967295u32, 0u32)) == "op"
+    assert fwh_sync_status(fwh_header(1025u32, 0u32)) == "op"
+    assert fwh_sync_status(fwh_header(1024u32, 0u32)) == "truncated"
+    assert fwh_sync_status(fwh_header(1u32, 0u32)) == "truncated"
+    assert fwh_sync_status(fwh_header(0u32, 4294967295u32)) == "op"
+    assert fwh_sync_status(fwh_header(0u32, 4097u32)) == "op"
+    assert fwh_sync_status(fwh_header(0u32, 4096u32)) == "truncated"
+    assert fwh_sync_status(fwh_header(4294967295u32, 4294967295u32)) == "op"
+    assert fwh_sync_status(fwh_header(0u32, 1u32)) == "truncated"
+
+    // A header alone is a valid empty message and re-encodes canonically.
+    let zero_frame: Vec<u8> = fwh_header(0u32, 0u32)
+    assert fwh_sync_status(zero_frame) == "ok"
+    let msg: SyncMessage = decode_sync_message(zero_frame)?
+    assert msg.ops.len() == 0u64
+    assert msg.from_state.clocks.len() == 0u64
+    assert encode_sync_message(msg) == zero_frame
+}
+
+test "wire hostile: crafted payload lengths claiming large sizes fail cleanly" {
+    let empty_payload: Vec<u8> = []
+    // Over the payload cap: InvalidOp, regardless of how many bytes follow.
+    let over_cap: Vec<u8> = fwh_one_op_frame(1048577u32, empty_payload)
+    assert fwh_sync_status(over_cap) == "op"
+    let huge: Vec<u8> = fwh_one_op_frame(4294967295u32, empty_payload)
+    assert fwh_sync_status(huge) == "op"
+    // Within the cap but more than the remaining bytes: Truncated.
+    let missing: Vec<u8> = fwh_one_op_frame(1048576u32, empty_payload)
+    assert fwh_sync_status(missing) == "truncated"
+    let short_payload: Vec<u8> = [1u8, 2u8, 3u8]
+    let overshoot: Vec<u8> = fwh_one_op_frame(10u32, short_payload)
+    assert fwh_sync_status(overshoot) == "truncated"
+
+    // Exact payload length is accepted and re-encodes canonically.
+    let exact: Vec<u8> = fwh_one_op_frame(3u32, short_payload)
+    assert fwh_sync_status(exact) == "ok"
+    let back: SyncMessage = decode_sync_message(exact)?
+    assert back.ops.len() == 1u64
+    let want: Vec<u8> = [1u8, 2u8, 3u8]
+    assert back.ops[0].payload == want
+    assert back.ops[0].id == fibrine.core.OpId.new(7u32, 11u64, 3u64)
+    assert encode_sync_message(back) == exact
+
+    // Zero-length payload is valid; one trailing byte is rejected.
+    let zero_len: Vec<u8> = fwh_one_op_frame(0u32, empty_payload)
+    assert fwh_sync_status(zero_len) == "ok"
+    let trailing: Vec<u8> = exact.clone()
+    trailing.push(9u8)
+    assert fwh_sync_status(trailing) == "trailing"
+}
+
+test "wire hostile: Fugue frames reject bad tags, flags, truncation and trailing bytes" {
+    // Every tag other than 0 (insert) and 1 (delete) is invalid.
+    for tag in 2u64..=255u64 {
+        let b: Vec<u8> = [tag.to_u8()]
+        assert fwh_fugue_status(b) == "tag"
+    }
+
+    // A minimal insert (no origins) is 27 bytes; every strict prefix is truncated.
+    let ins: Vec<u8> = [0u8]
+    for _i in 0..20u64 { ins.push(0u8) }
+    ins.push(0u8)
+    ins.push(0u8)
+    ins.push(0u8)
+    ins.push(0u8)
+    ins.push(0u8)
+    ins.push(0u8)
+    assert fwh_fugue_status(ins) == "ok"
+    let ins_op: fibrine.text.FugueOp = decode_fugue_op(ins)?
+    assert encode_fugue_op(ins_op) == ins
+    for cut in 0..ins.len() {
+        let prefix: Vec<u8> = ins.slice(0u64, cut)
+        assert fwh_fugue_status(prefix) == "truncated"
+    }
+    let ins_trailing: Vec<u8> = ins.clone()
+    ins_trailing.push(0u8)
+    assert fwh_fugue_status(ins_trailing) == "trailing"
+
+    // Invalid left flag.
+    let bad_left: Vec<u8> = [0u8]
+    for _i in 0..20u64 { bad_left.push(0u8) }
+    bad_left.push(2u8)
+    for _i in 0..6u64 { bad_left.push(0u8) }
+    assert fwh_fugue_status(bad_left) == "tag"
+
+    // Invalid right flag.
+    let bad_right: Vec<u8> = [0u8]
+    for _i in 0..20u64 { bad_right.push(0u8) }
+    bad_right.push(0u8)
+    bad_right.push(2u8)
+    for _i in 0..4u64 { bad_right.push(0u8) }
+    assert fwh_fugue_status(bad_right) == "tag"
+
+    // Left flag set but the left origin id is cut short.
+    let cut_left: Vec<u8> = [0u8]
+    for _i in 0..20u64 { cut_left.push(0u8) }
+    cut_left.push(1u8)
+    for _i in 0..10u64 { cut_left.push(0u8) }
+    assert fwh_fugue_status(cut_left) == "truncated"
+
+    // A delete frame is exactly 21 bytes.
+    let del: Vec<u8> = [1u8]
+    for _i in 0..20u64 { del.push(0u8) }
+    assert fwh_fugue_status(del) == "ok"
+    let del_op: fibrine.text.FugueOp = decode_fugue_op(del)?
+    assert encode_fugue_op(del_op) == del
+    let del_short: Vec<u8> = del.slice(0u64, 20u64)
+    assert fwh_fugue_status(del_short) == "truncated"
+    let del_long: Vec<u8> = del.clone()
+    del_long.push(0u8)
+    assert fwh_fugue_status(del_long) == "trailing"
+    for cut in 0..del.len() {
+        let prefix: Vec<u8> = del.slice(0u64, cut)
+        assert fwh_fugue_status(prefix) == "truncated"
+    }
+}
+
+test "wire hostile: random byte buffers never trap and accepted frames re-encode canonically" (seed: u64) {
+    for round in 0..160u64 {
+        let st: Vec<u64> = [fwh_next(seed + round + 5u64)]
+        let n: u64 = st[0] % 96u64
+        let buf: Vec<u8> = fwh_random(n, seed * 29u64 + round + 1u64)
+        let ss: str = fwh_sync_status(buf)
+        if ss == "ok" {
+            let m: SyncMessage = decode_sync_message(buf)?
+            assert encode_sync_message(m) == buf
+        } else {
+            assert ss == "truncated" || ss == "tag" || ss == "op" || ss == "trailing"
+        }
+        let fs: str = fwh_fugue_status(buf)
+        if fs == "ok" {
+            let op: fibrine.text.FugueOp = decode_fugue_op(buf)?
+            assert encode_fugue_op(op) == buf
+        } else {
+            assert fs == "truncated" || fs == "tag" || fs == "trailing"
+        }
+    }
+
+    // Valid magic prefix so the random tail reaches the count and payload parsing.
+    for round in 0..120u64 {
+        let nst: Vec<u64> = [fwh_next(seed * 31u64 + round + 3u64)]
+        let n: u64 = 4u64 + (nst[0] % 64u64)
+        let tail: Vec<u8> = fwh_random(n, seed * 31u64 + round + 3u64)
+        let cst: Vec<u64> = [fwh_next(seed + round + 17u64)]
+        let nclocks: u32 = (cst[0] % 5u64).to_u32()
+        let nops: u32 = ((cst[0] / 7u64) % 5u64).to_u32()
+        let buf: Vec<u8> = fwh_header(nclocks, nops)
+        for x in tail { buf.push(x) }
+        let ss: str = fwh_sync_status(buf)
+        if ss == "ok" {
+            let m: SyncMessage = decode_sync_message(buf)?
+            assert encode_sync_message(m) == buf
+        } else {
+            assert ss == "truncated" || ss == "tag" || ss == "op" || ss == "trailing"
+        }
+    }
+}

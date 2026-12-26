@@ -138,6 +138,7 @@ restores the deleted ones; redo re-applies. Remote edits are untouched: undo is 
 | `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
 | `Fugue text` | 4 nodes (root, right child, left child, anchored child), deletes, merges | `Proof.Proved` |
 | `rich-text marks` | 3 text nodes + 1 mark op, deletes, merges | `Proof.Proved` |
+| `DocMap` | 2 keys, scalars + nested map + text, both replicas (2889 states) | `Proof.Proved` |
 
 Beyond convergence, `fibrine.verify` holds:
 
@@ -155,6 +156,9 @@ witness (`addA 0/0, addA 1/0, removeA 0`, …).
 ## 4. Non-goals (current cut)
 
 - No garbage collection or compaction of tombstones (the op-log fits in memory).
+- `DocMap.set_text` replaces a text value under a newer stamp: replacing a text with a disjoint
+  RGA is not monotone relative to `DocMap.merge` (the merge unions both RGAs). The proof models
+  monotone text updates; edit text through the text ops rather than re-setting the whole value.
 - No Peritext rich-text marks yet (tracked in ROADMAP W3).
 - No network transport in this layer: `fibrine.sync` produces messages; a transport (`std.sys.Net`,
   `std.sim.SimNet` chaos) is the consumer.
