@@ -75,6 +75,34 @@ single-char inserts"), so `n = 120 / 520 / 1020` are 100 / 500 / 1000 edits.
 | 520 (500) | 778 521 208 ns (778.52 ms) | 151 985 958 ns (151.99 ms) | 5.12× | L11 |
 | 1020 (1000) | 12 633 973 250 ns (12 633.97 ms) | 587 311 375 ns (587.31 ms) | 21.51× | L12 |
 
+Then the mid-document insert fast path, whose "before" is a fresh baseline just before that pass
+and whose "after" is the median of five runs (L22–L24):
+
+| n (edits) | before | after | speedup | Ledger |
+|---|---|---|---|---|
+| 120 (100) | 4 603 917 ns (4.60 ms) | 1 580 375 ns (1.58 ms) | 2.91× | L22 |
+| 520 (500) | 132 664 500 ns (132.66 ms) | 26 795 125 ns (26.80 ms) | 4.95× | L23 |
+| 1020 (1000) | 505 161 500 ns (505.16 ms) | 75 786 250 ns (75.79 ms) | 6.67× | L24 |
+
+What changed: when the new node's id is greater than every existing id (true for local edits,
+whose Lamport id is fresh) and no existing node references it as an origin, it is the first among
+its siblings. The tree rule then places it directly after its left origin (first right child), or
+at the front (first left child / first root), so `Fugue.integrate` inserts with one vector shift
+instead of calling `fugue_canonical`. The precondition is verified during the single scan; any
+other case still falls back to the canonical rebuild, and a seeded regression test compares the
+fast path against the rebuild under random origins.
+
+### RGA — seeded random-position edits (L25–L27)
+
+RGA local inserts already take the greater-than-max fast path (insert directly after the origin),
+so no library change was needed; these rows add the measurement.
+
+| n (edits) | after | Ledger |
+|---|---|---|
+| 120 (100) | 430 625 ns (0.43 ms) | L25 |
+| 520 (500) | 6 563 083 ns (6.56 ms) | L26 |
+| 1020 (1000) | 28 516 166 ns (28.52 ms) | L27 |
+
 ### RGA — append at the visible end (L18–L20)
 
 | n | before | after | speedup | Ledger |
@@ -111,9 +139,10 @@ has not been re-timed for the larger set, so 24 s is the six-model measurement o
 | `proofs` | six convergence models, wall seconds | ceiling 60 | 24 | L3 |
 | `fugue_append_1000` | FugueReplica.append to 1000 chars, ns | ceiling 500 000 000 | 41 745 750 | L6 |
 | `fugue_prepend_1000` | FugueReplica.prepend to 1000 chars, ns | ceiling 2 000 000 000 | 39 330 875 | L17 |
-| `fugue_random_1000` | FugueReplica, 1000 seeded random edits, ns | ceiling 2 000 000 000 | 587 311 375 | L12 |
+| `fugue_random_1000` | FugueReplica, 1000 seeded random edits, ns | ceiling 500 000 000 | 75 786 250 | L24 |
 | `rga_append_1000` | TextReplica.append to 1000 chars, ns | ceiling 500 000 000 | 43 972 708 | L20 |
 | `rga_prepend_1000` | TextReplica.prepend to 1000 chars, ns | ceiling 500 000 000 | 33 500 416 | L21 |
+| `rga_random_1000` | TextReplica, 1000 seeded random edits, ns | ceiling 500 000 000 | 28 516 166 | L27 |
 
 The `measured` field in `bench/slo.toml` mirrors the latest ledger row for each workload (2026-12-26
 text/merge rows, 2026-12-25 proofs row). The bounds are a regression floor/ceiling, not a target:
@@ -161,5 +190,8 @@ differ across hosts, so compare ratios and the SLO bounds, not raw nanoseconds.
 - Before/after pairs are same-host, same-toolchain measurements recorded on 2026-12-26; the
   2026-12-25 rows are an earlier baseline, which is why two "before" values exist for the merge
   benchmark.
-- The `rga.insert_prepend` row (L21) and the proofs row (L3, six models) are the only entries
-  without a same-day before/after pair or an up-to-date model count.
+- The `rga.insert_prepend` row (L21), the `rga.insert_random` rows (L25–L27), and the proofs row
+  (L3, six models) are the entries without a same-day before/after pair or an up-to-date model
+  count.
+- The fugue-random "after" values (L22–L24) are medians of five runs; the other rows are single
+  runs. Run-to-run spread on this host was up to ~1.4× at n = 1020.

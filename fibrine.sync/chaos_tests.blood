@@ -1,0 +1,391 @@
+/// fibrine.sync — five-replica sync chaos on a simulated bus with a measured sync-byte ledger.
+///
+/// Five peers (agents 1..5) mint random local logs, then exchange `pull`/`absorb` messages over a
+/// seeded in-process bus for many rounds. The bus drops, duplicates, delays (reorders), partitions
+/// groups of peers for windows, and splits each pull into bounded-size partial messages. After the
+/// fault window the network heals and a few clean anti-entropy rounds finish convergence. The
+/// ledger sums encoded wire bytes delivered during chaos and during the healed phase; the healed
+/// phase must move far fewer bytes than a full-log broadcast would.
+namespace fibrine.sync
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn ch_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Pull-derived randomness out of the bus RNG and advance it.
+priv fn ch_roll(mut bus: ChBus) -> u64 {
+    bus.rng = ch_next(bus.rng)
+    bus.rng >> 33u64
+}
+
+/// Deterministic op payload whose length varies with the agent and sequence.
+priv fn ch_payload(seed: u64, agent: u32, seq: u64) -> Vec<u8> {
+    let st: u64 = ch_next(seed + agent.to_u64() * 1009u64 + seq * 7919u64)
+    let len: u64 = 12u64 + (st % 37u64)
+    let out: Vec<u8> = []
+    for _i in 0..len {
+        st = ch_next(st)
+        out.push((st % 256u64).to_u8())
+    }
+    out
+}
+
+/// One peer's local log: agent-unique id sequence 1..=count with non-empty payloads.
+priv fn ch_local_log(seed: u64, agent: u32, count: u64) -> OpLog {
+    let log: OpLog = OpLog.new()
+    for seq in 1..=count {
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, seq, seq)
+        OpLog.append(mut log, id, ch_payload(seed, agent, seq))
+    }
+    log
+}
+
+/// The union of every peer's log.
+priv fn ch_union(logs: [OpLog]) -> OpLog {
+    let u: OpLog = OpLog.new()
+    for l in logs {
+        u = OpLog.merge(u, l)
+    }
+    u
+}
+
+/// Sum of raw payload bytes in a log.
+priv fn ch_payload_total(log: OpLog) -> u64 {
+    let n: u64 = 0u64
+    for r in log.ops {
+        n += r.payload.len()
+    }
+    n
+}
+
+/// Sum of raw payload bytes carried by a sync message.
+priv fn ch_msg_payload(msg: SyncMessage) -> u64 {
+    let n: u64 = 0u64
+    for r in msg.ops {
+        n += r.payload.len()
+    }
+    n
+}
+
+/// Split a sync message's operations into bounded partial messages (at most `max_ops` operations
+/// and at most `max_payload` payload bytes per piece). A zero-op message stays one empty piece.
+priv fn ch_split(msg: SyncMessage, max_ops: u64, max_payload: u64) -> Vec<SyncMessage> {
+    let out: Vec<SyncMessage> = []
+    if msg.ops.len() == 0u64 {
+        out.push(SyncMessage { from_state: msg.from_state.clone(), ops: Vec.new<OpRecord>() })
+        return out
+    }
+    let cur: Vec<OpRecord> = []
+    let cur_bytes: u64 = 0u64
+    for r in msg.ops {
+        let plen: u64 = r.payload.len()
+        if cur.len() > 0u64 && (cur.len() >= max_ops || cur_bytes + plen > max_payload) {
+            out.push(SyncMessage { from_state: msg.from_state.clone(), ops: cur.clone() })
+            cur.clear()
+            cur_bytes = 0u64
+        }
+        cur.push(r.clone())
+        cur_bytes += plen
+    }
+    if cur.len() > 0u64 {
+        out.push(SyncMessage { from_state: msg.from_state.clone(), ops: cur.clone() })
+    }
+    out
+}
+
+/// Deterministic partition schedule: two partitions and one isolated peer, each held for a window
+/// of rounds. Peers in different groups cannot exchange any message during that window.
+priv fn ch_blocked(round: u64, a: u32, b: u32) -> bool {
+    if a == b { return false }
+    if round < 6u64 {
+        let ga: bool = a < 2u32
+        let gb: bool = b < 2u32
+        return ga != gb
+    }
+    if round >= 8u64 && round < 14u64 {
+        let ga: bool = a == 2u32 || a == 4u32
+        let gb: bool = b == 2u32 || b == 4u32
+        return ga != gb
+    }
+    if round >= 16u64 && round < 22u64 {
+        let ga: bool = a == 3u32
+        let gb: bool = b == 3u32
+        return ga != gb
+    }
+    false
+}
+
+/// Byte ledger for the bus and the healed phase.
+priv struct ChLedger {
+    frames_sent: u64,
+    frames_delivered: u64,
+    frames_dropped: u64,
+    frames_duplicated: u64,
+    frames_partitioned: u64,
+    partial_splits: u64,
+    reorders: u64,
+    wire_sent: u64,
+    wire_delivered: u64,
+    payload_delivered: u64,
+    ops_delivered: u64,
+}
+
+priv fn ch_zero_ledger() -> ChLedger {
+    ChLedger {
+        frames_sent: 0u64,
+        frames_delivered: 0u64,
+        frames_dropped: 0u64,
+        frames_duplicated: 0u64,
+        frames_partitioned: 0u64,
+        partial_splits: 0u64,
+        reorders: 0u64,
+        wire_sent: 0u64,
+        wire_delivered: 0u64,
+        payload_delivered: 0u64,
+        ops_delivered: 0u64,
+    }
+}
+
+/// A datagram in flight: a partial sync message due at `deliver_at` (round index).
+priv struct ChFrame {
+    from: u32,
+    to: u32,
+    msg: SyncMessage,
+    deliver_at: u64,
+    serial: u64,
+}
+
+/// The simulated bus: in-flight datagrams, RNG, send serial, ledger, and per-peer last-delivered
+/// serial (to detect reordering).
+priv struct ChBus {
+    frames: Vec<ChFrame>,
+    rng: u64,
+    serial: u64,
+    ledger: ChLedger,
+    last_serial: Vec<u64>,
+}
+
+priv const CH_PEERS: u64 = 5u64
+priv const CH_ROUNDS: u64 = 20u64
+priv const CH_MAX_OPS: u64 = 3u64
+priv const CH_MAX_PAYLOAD: u64 = 96u64
+priv const CH_DROP_PCT: u64 = 30u64
+priv const CH_DUP_PCT: u64 = 12u64
+priv const CH_MAX_DELAY: u64 = 4u64
+
+priv fn ch_enqueue(mut bus: ChBus, from: u32, to: u32, msg: SyncMessage, round: u64, delay: u64) {
+    bus.serial += 1u64
+    bus.frames.push(ChFrame {
+        from: from,
+        to: to,
+        msg: msg.clone(),
+        deliver_at: round + 1u64 + delay,
+        serial: bus.serial,
+    })
+    bus.ledger.frames_sent += 1u64
+}
+
+/// One `pull` from `from` to `to`, split into partial messages, then faulted per the seeded
+/// schedule: partition, drop, duplicate and delay/reorder.
+priv fn ch_send_pull(
+    mut bus: ChBus,
+    logs: [OpLog],
+    from: u32,
+    to: u32,
+    round: u64,
+) {
+    if from == to { return }
+    let msg: SyncMessage = pull(logs[from.to_u64()], MerkleIndex.from_log(logs[to.to_u64()]))
+    let chunks: Vec<SyncMessage> = ch_split(msg, CH_MAX_OPS, CH_MAX_PAYLOAD)
+    if chunks.len() > 1u64 { bus.ledger.partial_splits += 1u64 }
+    for part in chunks {
+        if part.ops.len() == 0u64 { continue }
+        bus.ledger.wire_sent += encode_sync_message(part).len()
+        if ch_blocked(round, from, to) {
+            bus.ledger.frames_partitioned += 1u64
+            continue
+        }
+        let roll: u64 = ch_roll(mut bus) % 100u64
+        if roll < CH_DROP_PCT {
+            bus.ledger.frames_dropped += 1u64
+            continue
+        }
+        let delay: u64 = ch_roll(mut bus) % CH_MAX_DELAY
+        ch_enqueue(mut bus, from, to, part, round, delay)
+        let droll: u64 = ch_roll(mut bus) % 100u64
+        if droll < CH_DUP_PCT {
+            let delay2: u64 = ch_roll(mut bus) % CH_MAX_DELAY
+            ch_enqueue(mut bus, from, to, part, round, delay2)
+            bus.ledger.frames_duplicated += 1u64
+        }
+    }
+}
+
+/// Deliver every frame due at `round`, ordered by its delivery time (reordering), skipping frames
+/// whose link is partitioned at delivery time. Each delivered frame is absorbed and measured.
+priv fn ch_deliver_due(mut bus: ChBus, mut logs: Vec<OpLog>, round: u64) {
+    let due: Vec<ChFrame> = []
+    let rest: Vec<ChFrame> = []
+    for f in bus.frames {
+        if f.deliver_at <= round { due.push(f.clone()) } else { rest.push(f.clone()) }
+    }
+    bus.frames = rest
+    due.sort_by { a, b => a.deliver_at.cmp(b.deliver_at) }
+    for f in due {
+        if ch_blocked(round, f.from, f.to) {
+            bus.ledger.frames_partitioned += 1u64
+            continue
+        }
+        let ti: u64 = f.to.to_u64()
+        if f.serial < bus.last_serial[ti] {
+            bus.ledger.reorders += 1u64
+        }
+        if f.serial > bus.last_serial[ti] {
+            bus.last_serial[ti] = f.serial
+        }
+        let msg: SyncMessage = f.msg.clone()
+        bus.ledger.wire_delivered += encode_sync_message(msg).len()
+        bus.ledger.payload_delivered += ch_msg_payload(msg)
+        bus.ledger.ops_delivered += msg.ops.len()
+        let dst: OpLog = logs[ti].clone()
+        absorb(mut dst, msg)
+        logs[ti] = dst
+        bus.ledger.frames_delivered += 1u64
+    }
+}
+
+/// Absorb every frame still queued in the bus, in delivery order. Used right before healing so
+/// no fault-window datagram straddles the clean measurement.
+priv fn ch_drain_bus(mut bus: ChBus, mut logs: Vec<OpLog>, round: u64) {
+    ch_deliver_due(mut bus, mut logs, round + CH_MAX_DELAY + 2u64)
+}
+
+/// Whether `log` holds exactly the record `r`.
+priv fn ch_has_op(log: OpLog, r: OpRecord) -> bool {
+    for x in log.ops {
+        if x.id == r.id && x.payload == r.payload { return true }
+    }
+    false
+}
+
+/// One clean all-pairs anti-entropy round: every unordered pair exchanges `pull` messages (built
+/// from the pair's current snapshot) and absorbs them. The clean ledger records only the payload
+/// bytes that actually crossed the wire and the operations they carried.
+priv fn ch_clean_round(mut logs: Vec<OpLog>, mut heal: ChLedger) {
+    for i in 0..CH_PEERS {
+        for j in 0..CH_PEERS {
+            if i < j {
+                let to_j: SyncMessage = pull(logs[i], MerkleIndex.from_log(logs[j]))
+                let to_i: SyncMessage = pull(logs[j], MerkleIndex.from_log(logs[i]))
+                // The clean exchange sends exactly the operations the receiver lacks.
+                let miss_j: Vec<OpRecord> = missing_ops(logs[i], logs[j])
+                let miss_i: Vec<OpRecord> = missing_ops(logs[j], logs[i])
+                assert to_j.ops.len() == miss_j.len()
+                assert to_i.ops.len() == miss_i.len()
+                for r in to_j.ops {
+                    assert !ch_has_op(logs[j], r)
+                }
+                for r in to_i.ops {
+                    assert !ch_has_op(logs[i], r)
+                }
+                heal.frames_sent += 2u64
+                heal.wire_sent += encode_sync_message(to_j).len() + encode_sync_message(to_i).len()
+                heal.wire_delivered += encode_sync_message(to_j).len() + encode_sync_message(to_i).len()
+                heal.payload_delivered += ch_msg_payload(to_j) + ch_msg_payload(to_i)
+                heal.ops_delivered += to_j.ops.len() + to_i.ops.len()
+                let lj: OpLog = logs[j].clone()
+                absorb(mut lj, to_j)
+                logs[j] = lj
+                let li: OpLog = logs[i].clone()
+                absorb(mut li, to_i)
+                logs[i] = li
+            }
+        }
+    }
+}
+
+test "chaos: five replicas converge through a seeded fault bus within a sync-byte ledger" (seed: u64) {
+    // Five peers, each minting a seeded number of local operations under its own agent id.
+    let logs: Vec<OpLog> = []
+    let total_ops: u64 = 0u64
+    for i in 0..CH_PEERS {
+        let h: u64 = ch_next(seed + i * 17u64 + 3u64)
+        let count: u64 = 6u64 + (h % 8u64)
+        logs.push(ch_local_log(seed, (i + 1u64).to_u32(), count))
+        total_ops += count
+    }
+    let expected: OpLog = ch_union(logs)
+    assert expected.ops.len() == total_ops
+    let total_payload: u64 = ch_payload_total(expected)
+    assert total_payload > 0u64
+
+    // A full-log broadcast: every peer sends its entire complete log to each of the other four.
+    let full_broadcast_payload: u64 = total_payload * (CH_PEERS - 1u64) * CH_PEERS
+
+    let bus: ChBus = ChBus {
+        frames: Vec.new<ChFrame>(),
+        rng: ch_next(seed + 101u64),
+        serial: 0u64,
+        ledger: ch_zero_ledger(),
+        last_serial: [0u64, 0u64, 0u64, 0u64, 0u64],
+    }
+
+    // Fault window: many rounds of seeded pulls with drops, duplicates, delays, partitions and
+    // bounded message sizes.
+    for round in 0..CH_ROUNDS {
+        for s in 0..CH_PEERS {
+            let roll: u64 = ch_roll(mut bus) % 4u64
+            let t: u64 = (s + 1u64 + roll) % CH_PEERS
+            ch_send_pull(mut bus, logs, s.to_u32(), t.to_u32(), round)
+        }
+        ch_deliver_due(mut bus, mut logs, round)
+    }
+    // Stragglers from the fault window are delivered before the clean phase starts, so the healed
+    // ledger counts only clean traffic.
+    ch_drain_bus(mut bus, mut logs, CH_ROUNDS)
+
+    // The fault schedule actually exercised every failure mode.
+    assert bus.ledger.frames_dropped > 0u64
+    assert bus.ledger.frames_duplicated > 0u64
+    assert bus.ledger.frames_partitioned > 0u64
+    assert bus.ledger.partial_splits > 0u64
+    assert bus.ledger.reorders > 0u64
+    assert bus.ledger.ops_delivered > 0u64
+    // Chaos delivered far less than a full-log broadcast despite dups and retries.
+    assert bus.ledger.payload_delivered < full_broadcast_payload
+    // Duplicates are re-delivered, so more operations crossed the wire than the union holds.
+    assert bus.ledger.ops_delivered > total_ops
+
+    // Heal: no faults; a few clean all-pairs anti-entropy rounds.
+    let heal: ChLedger = ch_zero_ledger()
+    for _r in 0..3u64 {
+        ch_clean_round(mut logs, mut heal)
+    }
+    // The healed phase sends only what was still missing, far below a full-log broadcast.
+    assert heal.payload_delivered * 10u64 < full_broadcast_payload
+    assert heal.wire_sent * 2u64 < full_broadcast_payload
+    assert heal.wire_delivered == heal.wire_sent
+    // The first clean round carries the residual; later rounds carry no further operations.
+    assert heal.ops_delivered <= total_ops * 4u64
+
+    // Convergence: all five logs equal the union, hold every operation, and need no further sync.
+    for i in 0..CH_PEERS {
+        assert logs[i] == expected
+        assert logs_equal(logs[i], expected)
+        assert logs[i].ops.len() == total_ops
+        for r in expected.ops {
+            assert ch_has_op(logs[i], r)
+        }
+    }
+    for i in 0..CH_PEERS {
+        for j in 0..CH_PEERS {
+            assert missing_ops(logs[i], logs[j]).len() == 0u64
+        }
+    }
+    let a: OpLog = logs[0].clone()
+    let b: OpLog = logs[1].clone()
+    let sent: Vec<u64> = sync_round(mut a, mut b)
+    assert sent[0] == 0u64 && sent[1] == 0u64
+}

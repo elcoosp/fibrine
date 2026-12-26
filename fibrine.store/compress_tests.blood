@@ -1,0 +1,206 @@
+namespace fibrine.store
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn ct_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Status of decoding a compressed frame: `"ok"` on success, otherwise the `StoreError` tag.
+priv fn ct_status(bytes: [u8]) -> str {
+    try {
+        let _log: fibrine.sync.OpLog = decode_log_compressed(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+    }
+}
+
+priv fn ct_decodes(bytes: [u8]) -> bool {
+    ct_status(bytes) == "ok"
+}
+
+/// Build a compressed-frame header with explicit fields, followed by `body`.
+priv fn ct_frame(magic: u8, version: u8, raw_len: u32, comp_len: u64, body: [u8]) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(magic)
+    out.push_byte(0x49u8)
+    out.push_byte(0x42u8)
+    out.push_byte(0x43u8)
+    out.push_byte(version)
+    out.push_u32_le(raw_len)
+    out.push_u64_le(comp_len)
+    out.push_bytes(body)
+    std.bytes.Bytes.into_vec(out)
+}
+
+/// A random canonical log with unique operation ids and varied payload sizes.
+priv fn ct_random_log(salt: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let st: Vec<u64> = [ct_next(salt + 7u64)]
+    st[0] = ct_next(st[0])
+    let n: u64 = st[0] % 20u64
+    for i in 0..n {
+        st[0] = ct_next(st[0])
+        let agent: u32 = (1u64 + (st[0] % 5u64)).to_u32()
+        let seq: u64 = i + 1u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, i, seq)
+        st[0] = ct_next(st[0])
+        let plen: u64 = st[0] % 64u64
+        let payload: Vec<u8> = []
+        for _j in 0..plen {
+            st[0] = ct_next(st[0])
+            payload.push((st[0] % 256u64).to_u8())
+        }
+        fibrine.sync.OpLog.append(mut log, id, payload)
+    }
+    log
+}
+
+/// A log of `n` operations carrying a highly repetitive payload.
+priv fn ct_repetitive_log(n: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let chunk: Vec<u8> = std.bytes.of_str("the quick brown fox jumps over the lazy dog. ")
+    let payload: Vec<u8> = []
+    for _k in 0..8u64 {
+        for b in chunk { payload.push(b) }
+    }
+    for i in 0..n {
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, i, i + 1u64)
+        fibrine.sync.OpLog.append(mut log, id, payload.clone())
+    }
+    log
+}
+
+test "store compress: random logs round-trip with canonical bytes" (seed: u64) {
+    for k in 0..8u64 {
+        let log: fibrine.sync.OpLog = ct_random_log(seed * 37u64 + k + 1u64)
+        let raw: Vec<u8> = encode_log(log)
+        let comp: Vec<u8> = encode_log_compressed(log)
+        let back: fibrine.sync.OpLog = decode_log_compressed(comp)?
+        assert back == log
+        assert encode_log(back) == raw
+        assert encode_log_compressed(back) == comp
+        assert decode_log_compressed(encode_log_compressed(back))? == log
+    }
+}
+
+test "store compress: empty and small logs round-trip" {
+    let empty: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let empty_comp: Vec<u8> = encode_log_compressed(empty)
+    let empty_back: fibrine.sync.OpLog = decode_log_compressed(empty_comp)?
+    assert empty_back == empty
+    assert encode_log_compressed(empty_back) == empty_comp
+    assert encode_log(empty_back) == encode_log(empty)
+
+    let one: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut one, fibrine.core.OpId.new(1u32, 0u64, 1u64), std.bytes.of_str("a"))
+    assert decode_log_compressed(encode_log_compressed(one))? == one
+
+    let no_payload: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut no_payload, fibrine.core.OpId.new(3u32, 2u64, 9u64), [])
+    let np_comp: Vec<u8> = encode_log_compressed(no_payload)
+    let np_back: fibrine.sync.OpLog = decode_log_compressed(np_comp)?
+    assert np_back == no_payload
+    assert encode_log(np_back) == encode_log(no_payload)
+}
+
+test "store compress: hostile frames fail with StoreError" {
+    let log: fibrine.sync.OpLog = ct_repetitive_log(3u64)
+    let comp: Vec<u8> = encode_log_compressed(log)
+    let raw_len: u64 = encode_log(log).len()
+
+    // Bad magic at every magic position.
+    for i in 0..4u64 {
+        let bad: Vec<u8> = comp.clone()
+        bad[i] = bad[i] ^ 1u8
+        assert ct_status(bad) == "bad-magic"
+    }
+
+    // Bad version.
+    let badv: Vec<u8> = comp.clone()
+    badv[4] = 0u8
+    assert ct_status(badv) == "bad-version"
+    badv[4] = 2u8
+    assert ct_status(badv) == "bad-version"
+    badv[4] = 0xffu8
+    assert ct_status(badv) == "bad-version"
+
+    // Every strict prefix is rejected cleanly.
+    for cut in 0..comp.len() {
+        let prefix: Vec<u8> = comp.slice(0u64, cut)
+        assert !ct_decodes(prefix)
+    }
+
+    // Trailing byte after the declared payload.
+    let extra: Vec<u8> = comp.clone()
+    extra.push(0u8)
+    assert ct_status(extra) == "trailing"
+
+    // Header-only frame.
+    let hdr_only: Vec<u8> = comp.slice(0u64, 17u64)
+    assert ct_status(hdr_only) == "truncated"
+
+    // Absurd raw-length claims: above the 64 MiB cap and u32 maximum.
+    let huge_raw: u32 = 0xffff_ffffu32
+    let body_empty: Vec<u8> = comp.slice(17u64, comp.len())
+    let claim1: Vec<u8> = ct_frame(0x46u8, 1u8, huge_raw, body_empty.len(), body_empty)
+    assert ct_status(claim1) == "truncated"
+    let claim2: Vec<u8> = ct_frame(0x46u8, 1u8, 67_108_865u32, body_empty.len(), body_empty)
+    assert ct_status(claim2) == "truncated"
+
+    // Absurd compressed-length claim: far beyond available bytes.
+    let claim3: Vec<u8> = ct_frame(0x46u8, 1u8, raw_len.to_u32(), 0xffff_ffff_ffff_ffffu64, body_empty)
+    assert ct_status(claim3) == "truncated"
+    let claim4: Vec<u8> = ct_frame(0x46u8, 1u8, raw_len.to_u32(), body_empty.len() + 1u64, body_empty)
+    assert ct_status(claim4) == "truncated"
+
+    // Declared raw length disagrees with the Snappy block preamble.
+    let mismatch: Vec<u8> = ct_frame(0x46u8, 1u8, raw_len.to_u32() + 1u32, body_empty.len(), body_empty)
+    assert !ct_decodes(mismatch)
+
+    // Corrupt bodies are rejected: garbage, a truncated Snappy body, and a body whose Snappy
+    // block declares a different length.
+    let garbage: Vec<u8> = [0xffu8, 0xffu8, 0xffu8, 0xffu8]
+    let garb_frame: Vec<u8> = ct_frame(0x46u8, 1u8, raw_len.to_u32(), garbage.len(), garbage)
+    assert !ct_decodes(garb_frame)
+    let short_body: Vec<u8> = comp.slice(17u64, comp.len() - 1u64)
+    let short_frame: Vec<u8> = ct_frame(0x46u8, 1u8, raw_len.to_u32(), short_body.len(), short_body)
+    assert !ct_decodes(short_frame)
+    let bad_snappy: Vec<u8> = [0x09u8]
+    let bad_snappy_frame: Vec<u8> = ct_frame(0x46u8, 1u8, 9u32, bad_snappy.len(), bad_snappy)
+    assert !ct_decodes(bad_snappy_frame)
+
+    // Any single-byte flip in the body either fails cleanly or decodes to a different canonical
+    // log; it never traps.
+    for i in 17u64..comp.len() {
+        let bad: Vec<u8> = comp.clone()
+        bad[i] = bad[i] ^ 0x5au8
+        let st: str = ct_status(bad)
+        if st == "ok" {
+            let _other: fibrine.sync.OpLog = decode_log_compressed(bad)?
+        }
+    }
+}
+
+test "store compress: repetitive log compresses well" {
+    let log: fibrine.sync.OpLog = ct_repetitive_log(64u64)
+    let raw: Vec<u8> = encode_log(log)
+    let comp: Vec<u8> = encode_log_compressed(log)
+    assert decode_log_compressed(comp)? == log
+    assert comp.len() < raw.len()
+    assert comp.len() * 4u64 < raw.len()
+}
+
+test "store compress: canonical encoding composition round-trips" {
+    let log: fibrine.sync.OpLog = ct_random_log(4242u64)
+    let raw: Vec<u8> = encode_log(log)
+    let log2: fibrine.sync.OpLog = decode_log(raw)?
+    let comp: Vec<u8> = encode_log_compressed(log2)
+    let back: fibrine.sync.OpLog = decode_log_compressed(comp)?
+    assert back == log
+    assert encode_log_compressed(back) == comp
+}

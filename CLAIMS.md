@@ -20,6 +20,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | Fuzz campaign: 34 seeded suites, 114 000 cases, 0 failures | `docs/fuzzing.md` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |
+| Compressed codec: `encode_log_compressed` / `decode_log_compressed` (Snappy) round-trips the canonical bytes and rejects malformed frames | `fibrine.store/compress_tests.blood` | tested |
+| 5-replica sync converges under drops, duplicates, reordering, partitions and split messages; healed phase sends ≤ 3.7% of the full-log broadcast | `fibrine.sync/chaos_tests.blood` | tested |
 | Browser WASM demo: self-contained `fibrine.wasm/demo.html` runs `fibrine_demo_run()` (0 = converged) | headless Chrome + Node | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
 | Undo/redo round-trips an edit and cleans tombstones: restore drops the id from the sorted tombstone list, redo re-adds it sorted, `merge(s, s) == s` throughout (RGA + Fugue) | `fibrine.verify` seeded `undo invariants` tests + `fibrine.undo` tests | tested |

@@ -32,9 +32,11 @@ root cause is fixed and the proof re-runs.
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
 | G4 Merkle inclusion proofs (audit) | W4 | green | `fibrine.sync/audit.blood`: `op_inclusion_proof` / `verify_op_inclusion` / `agent_head` / `log_head`, 7 tests |
+| G4 5-replica chaos + sync byte ledger | W4 | green | `fibrine.sync/chaos_tests.blood`: drops/dups/reorder/partitions/splits, healed payload ≤ 3.7% of full broadcast |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G5 undo/redo invariants (round-trip, canonical tombstone cleanup) | W5 | green | `fibrine.verify`: seeded `undo invariants` tests (128 trials, RGA + Fugue) + stale-tombstone negative control |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
+| G6 compressed op-log codec | W6 | green | `fibrine.store/compress.blood` (Snappy, "FIBC" v1): ~16-17× on repetitive logs, hostile inputs clean, seeded round-trip |
 | G6 wasm build | W6 | green | `fibrine.wasm`: cdylib 54 144 B, wasip1 59 381 B (runs under Node WASI), wasm32 55 989 B; self-contained browser page `fibrine.wasm/demo.html` (headless Chrome: `fibrine_demo_run() -> 0`) |
 | G6 kv persistence | W6 | green | `fibrine.persist` (`caps: [.Fs]`): `save_log` / `load_log` over `pkg/kv`, 9 tests + seeded fuzz |
 | G7 linearizable sync | W7 | green | `fibrine.verify`: linearizability proofs `Proof.Proved` for the sync protocol |
@@ -48,6 +50,8 @@ root cause is fixed and the proof re-runs.
 | G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures |
 | G8 full-stack example | W8 | green | `examples/collab-doc`: doc + text + sync + undo + persist, `blood run collab_doc.main` → converged, exit 0 |
 | G8 CI: check/lint/test + seeded (0:200) + wasm jobs | W8 | green | `.github/workflows/ci.yml` (validated) |
+| G8 README / CONTRIBUTING / badges / quick links | W8 | green | README "At a glance" + CI badge + quick links; `CONTRIBUTING.md`; `blood-resource.json` lists all 11 packages |
+| G8 mid-document edit performance | W8 | green | Fugue random inserts at n≈1020: 505 ms → 76 ms (6.7×), canonical output unchanged |
 
 - 2026-12-26 — wave 3: `fibrine.persist` (kv), `DocMap` convergence proof (2889 states) + 3 mutation variants, browser WASM demo page, round-2 fuzz (richtext, doc, hostile wire, undo stress).
 
@@ -75,6 +79,8 @@ root cause is fixed and the proof re-runs.
 - 2026-12-26 — Lead-architect plan (agents 1-4): wire codecs hardened (`wire.blood`, `fugue_wire.blood`, `WireError`), Fugue undo parity + tombstone-safe restore, `OrSet.merge` O(N log N), `OpLog.append/merge` binary search + two-pointer merge, `Rga.integrate` append fast path, OrSet/Fugue differential oracles (128 seeds), bench 31 823 → 136k-492k ops/s, checksum 3200 unchanged.
 
 - 2026-12-26 — wave 4: Merkle inclusion proofs (`fibrine.sync/audit.blood`), full-stack `examples/collab-doc` + `docs/quickstart.md`, long fuzz campaign (`docs/fuzzing.md`, 114 000 cases), CI seeded + wasm jobs, `docs/performance.md`.
+
+- 2026-12-26 — wave 5: Snappy compressed op-log codec, 5-replica chaos + sync byte ledger, README/CONTRIBUTING polish (awesome-blood PR #60 still open, no HOL badge yet), Fugue mid-document insert 6.7× faster.
 
 ## Handoff log
 

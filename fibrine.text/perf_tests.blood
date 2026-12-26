@@ -162,6 +162,37 @@ test "perf: rga prepend cost at 100, 500 and 1000 visible characters" {
     assert l1 == n1 && l2 == n2 && l3 == n3
 }
 
+/// `edits` seeded random single-character inserts spread across an RGA of `n` characters.
+priv fn rga_random_edits(n: u64, edits: u64, seed: u64) -> u64 {
+    let r: TextReplica = TextReplica.new(1u32)
+    let _seed: Vec<TextOp> = TextReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    let st: u64 = seed
+    let i: u64 = 0u64
+    while i < edits {
+        st = perf_lcg(st)
+        let at: u64 = if n <= 1u64 { 0u64 } else { (st >> 33u64) % (TextReplica.len(r) + 1u64) }
+        let _o: Vec<TextOp> = TextReplica.insert(mut r, at, "x")
+        i += 1u64
+    }
+    TextReplica.len(r)
+}
+
+test "perf: rga random mid-document edit cost" {
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = rga_random_edits(100u64, 100u64, 7u64)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("rga random n=${l1} ns=${d1}")
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = rga_random_edits(500u64, 500u64, 11u64)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("rga random n=${l2} ns=${d2}")
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = rga_random_edits(1000u64, 1000u64, 13u64)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("rga random n=${l3} ns=${d3}")
+    assert l1 >= 100u64 && l2 >= 500u64 && l3 >= 1000u64
+}
+
 /// Check the incremental RGA order equals a full canonical rebuild, and the text matches it.
 priv fn perf_check_rga_canonical(r: TextReplica) {
     let rebuilt: Rga = Rga.merge(Rga.new(), Rga.duplicate(r.rga))
@@ -272,5 +303,44 @@ test "perf: incremental fugue order equals a full canonical rebuild (seeded rand
         perf_check_canonical(r)
     }
     assert FugueReplica.len(r) > 0u64
+}
+
+test "perf: fugue integrate fast path matches canonical under random origins" (seed: u64) {
+    let f: Fugue = Fugue.new()
+    let s0: u64 = perf_lcg(seed + 9u64)
+    let s: u64 = s0
+    let ids: Vec<fibrine.core.OpId> = []
+    for step in 0..60u64 {
+        s = perf_lcg(s)
+        let kind: u64 = (s >> 33u64) % 5u64
+        if kind == 4u64 && ids.len() > 0u64 {
+            let t: u64 = (s >> 41u64) % ids.len()
+            Fugue.apply(mut f, FugueOp.Delete { target: ids[t] })
+        } else {
+            let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, (s >> 33u64) % 16u64, step)
+            let left: Option<fibrine.core.OpId> = Option.None
+            let right: Option<fibrine.core.OpId> = Option.None
+            if ((s >> 17u64) % 3u64) != 0u64 {
+                if ((s >> 19u64) % 4u64) == 0u64 {
+                    left = Option.Some(fibrine.core.OpId.new(1u32, 99u64, 99u64))
+                } else if ids.len() > 0u64 {
+                    left = Option.Some(ids[(s >> 41u64) % ids.len()])
+                }
+            }
+            if ((s >> 23u64) % 3u64) != 0u64 {
+                if ((s >> 27u64) % 4u64) == 0u64 {
+                    right = Option.Some(fibrine.core.OpId.new(1u32, 98u64, 98u64))
+                } else if ids.len() > 0u64 {
+                    right = Option.Some(ids[(s >> 47u64) % ids.len()])
+                }
+            }
+            let ch: u32 = 65u32 + ((s >> 29u64) % 26u64).to_u32()
+            Fugue.integrate(mut f, FugueChar { id: id, left: left, right: right, ch: ch, deleted: false })
+            ids.push(id)
+        }
+        let rebuilt: Fugue = Fugue.merge(Fugue.new(), f)
+        assert rebuilt == f
+    }
+    assert f.chars.len() > 0u64
 }
 

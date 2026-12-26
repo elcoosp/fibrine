@@ -27,8 +27,8 @@ measured = 39330875
 
 [fugue_random_1000]
 metric = "FugueReplica.insert 1000 seeded random-position edits, ns (test-native)"
-ceiling = 2000000000
-measured = 587311375
+ceiling = 500000000
+measured = 75786250
 
 [rga_append_1000]
 metric = "TextReplica.insert append to 1000 visible chars, ns (test-native)"
@@ -39,3 +39,8 @@ measured = 43972708
 metric = "TextReplica.insert prepend to 1000 visible chars, ns (test-native)"
 ceiling = 500000000
 measured = 33500416
+
+[rga_random_1000]
+metric = "TextReplica.insert 1000 seeded random-position edits, ns (test-native)"
+ceiling = 500000000
+measured = 28516166

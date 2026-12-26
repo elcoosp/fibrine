@@ -175,54 +175,72 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
     out
 }
 
+/// Insert `c` at index `at`, shifting the tail right by one.
+priv fn fugue_insert_at(mut chars: Vec<FugueChar>, at: u64, c: FugueChar) {
+    chars.push(c)
+    let j: u64 = chars.len() - 1u64
+    while j > at {
+        chars.swap(j, j - 1u64)
+        j -= 1u64
+    }
+}
+
 /// Integrate one node. Idempotent: a node already present only propagates its tombstone.
-/// Fast paths keep the canonical order: a repeated id leaves the order untouched, a node anchored
-/// to the last character (the common append) goes at the end, and a node with no left origin that
-/// targets the first character (the common prepend) goes at the front. Anything else falls back to
-/// the canonical rebuild.
+///
+/// Fast path: when `c` is a fresh id greater than every existing id, it is the first among its
+/// siblings (siblings sort by id descending), so the tree rule places it directly:
+///
+/// * with a present left origin `l` it is the first right child of `l`, immediately after `l`;
+/// * otherwise with a right origin at the front of the sequence it goes at the front (first left
+///   child of the first node);
+/// * with no present origins it is the first root, also at the front.
+///
+/// The precondition also requires that no existing node names `c.id` as an origin (otherwise
+/// adding `c` re-parents that node). Anything else falls back to the canonical rebuild.
 pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
-    match fugue_index_of(f.chars, c.id) {
-        Option.Some(i) => {
+    let n: u64 = f.chars.len()
+    let max_id: fibrine.core.OpId = if n > 0u64 { f.chars[0u64].id } else { c.id }
+    let l_idx: Option<u64> = Option.None
+    let r_idx: Option<u64> = Option.None
+    let referenced: bool = false
+    for i in 0..n {
+        let x: FugueChar = f.chars[i]
+        if x.id == c.id {
             if c.deleted || fugue_has_tombstone(f.tombstones, c.id) { f.chars[i].deleted = true }
             return
-        },
-        Option.None => (),
+        }
+        if x.id > max_id { max_id = x.id }
+        match c.left {
+            Option.Some(l) => if x.id == l { l_idx = Option.Some(i) },
+            Option.None => (),
+        }
+        match c.right {
+            Option.Some(r) => if x.id == r { r_idx = Option.Some(i) },
+            Option.None => (),
+        }
+        if x.left == Option.Some(c.id) || x.right == Option.Some(c.id) { referenced = true }
     }
     let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
-    let last: u64 = f.chars.len()
-    let append: bool = last == 0u64 || match c.left {
-        Option.Some(l) => f.chars[last - 1u64].id == l,
-        Option.None => false,
-    }
-    if append {
-        f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead })
-        return
-    }
-    let prepend: bool = match c.left {
-        Option.None => match c.right {
-            Option.Some(r) => f.chars[0u64].id == r,
-            Option.None => {
-                // A root sorts before the other roots iff its id is greatest among all nodes.
-                let max_id: fibrine.core.OpId = f.chars[0u64].id
-                for i in 1..last {
-                    if f.chars[i].id > max_id { max_id = f.chars[i].id }
-                }
-                c.id > max_id
+    let node: FugueChar = FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead }
+    if c.id > max_id && !referenced {
+        let at: Option<u64> = Option.None
+        match l_idx {
+            Option.Some(i) => { at = Option.Some(i + 1u64) },
+            Option.None => match r_idx {
+                Option.Some(j) => { if j == 0u64 { at = Option.Some(0u64) } },
+                Option.None => { at = Option.Some(0u64) },
             },
-        },
-        Option.Some(_) => false,
-    }
-    if prepend {
-        f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead })
-        let j: u64 = f.chars.len() - 1u64
-        while j > 0u64 {
-            f.chars.swap(j, j - 1u64)
-            j -= 1u64
         }
-        return
+        match at {
+            Option.Some(pos) => {
+                fugue_insert_at(mut f.chars, pos, node)
+                return
+            },
+            Option.None => (),
+        }
     }
     let nodes: Vec<FugueChar> = f.chars.clone()
-    nodes.push(c)
+    nodes.push(node)
     let tombs: Vec<fibrine.core.OpId> = f.tombstones.clone()
     f.chars = fugue_canonical(mut nodes, tombs)
 }

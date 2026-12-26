@@ -1,0 +1,73 @@
+/// fibrine.store — compressed op-log encoding on top of the canonical columnar layout.
+///
+/// Layout (little-endian), one contiguous buffer:
+///
+/// ```
+/// "FIBC" | version u8 (1) | raw length u32 | compressed length u64 | snappy block
+/// ```
+///
+/// The raw columnar bytes produced by `encode_log` are compressed as a Snappy raw block. Decoding
+/// validates the frame, enforces a 64 MiB output cap and exact payload length, then hands the
+/// decoded columnar bytes to `decode_log`, so the compressed encoding is canonical as well.
+namespace fibrine.store
+
+priv fn cz_rd_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn cz_rd_u64(b: [u8], at: u64) -> u64 {
+    let lo: u64 = cz_rd_u32(b, at).to_u64()
+    let hi: u64 = cz_rd_u32(b, at + 4u64).to_u64()
+    lo | (hi << 32u64)
+}
+
+/// Maps a Snappy decoding failure onto `StoreError`: an over-claiming body is `Truncated`, and a
+/// corrupt body is reported as `BadMagic`.
+priv fn cz_err(e: snappy.Error) -> StoreError {
+    match e {
+        snappy.Error.Truncated => StoreError.Truncated,
+        snappy.Error.OutputTooLarge => StoreError.Truncated,
+        _ => StoreError.BadMagic,
+    }
+}
+
+/// Encode a log in the compressed frame layout.
+pub fn encode_log_compressed(log: fibrine.sync.OpLog) -> Vec<u8> {
+    let raw: Vec<u8> = encode_log(log)
+    let body: Vec<u8> = snappy.compress(raw) ?? raw.clone()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(0x46u8)
+    out.push_byte(0x49u8)
+    out.push_byte(0x42u8)
+    out.push_byte(0x43u8)
+    out.push_byte(1u8)
+    out.push_u32_le(raw.len().to_u32())
+    out.push_u64_le(body.len())
+    out.push_bytes(body)
+    std.bytes.Bytes.into_vec(out)
+}
+
+/// Decode a compressed log frame back into a canonical log.
+pub fn decode_log_compressed(bytes: [u8]) -> fibrine.sync.OpLog fails { StoreError } {
+    if bytes.len() < 17u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x43u8 {
+        fail StoreError.BadMagic
+    }
+    if bytes[4] != 1u8 { fail StoreError.BadVersion(bytes[4]) }
+    let raw_len: u64 = cz_rd_u32(bytes, 5u64).to_u64()
+    let comp_len: u64 = cz_rd_u64(bytes, 9u64)
+    let avail: u64 = bytes.len() - 17u64
+    if comp_len > avail { fail StoreError.Truncated }
+    if comp_len < avail { fail StoreError.TrailingBytes }
+    if raw_len > snappy.DEFAULT_MAX_OUT { fail StoreError.Truncated }
+    let body: [u8] = bytes[17u64..bytes.len()]
+    let declared: u64 = try {
+        snappy.uncompressed_length(body)?
+    } catch { e => fail cz_err(e) }
+    if declared != raw_len { fail StoreError.Truncated }
+    let raw: Vec<u8> = try {
+        snappy.decompress(body, raw_len)?
+    } catch { e => fail cz_err(e) }
+    if raw.len() != raw_len { fail StoreError.Truncated }
+    decode_log(raw)?
+}

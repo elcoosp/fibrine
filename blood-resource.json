@@ -19,17 +19,33 @@
   "packages": [
     "fibrine.core",
     "fibrine.text",
+    "fibrine.richtext",
     "fibrine.doc",
     "fibrine.sync",
     "fibrine.undo",
     "fibrine.store",
-    "fibrine.verify"
+    "fibrine.persist",
+    "fibrine.wasm",
+    "fibrine.verify",
+    "fibrine.obs"
   ],
   "highlights": [
-    "merge laws proven with pkg/verify (Proof.Proved) for LWW, MV, OR-Set, PN-counter, LWW-map, RGA",
+    "merge laws proven with pkg/verify (Proof.Proved) for LWW, MV, OR-Set, PN-counter, LWW-map, RGA, Fugue, rich-text marks, DocMap and sync linearizability",
     "Merkle range reconciliation built on pkg/merkle",
     "zero unsafe, zero FFI, no garbage collector",
-    "columnar op-log encoding with BLAKE3 content address"
+    "columnar op-log encoding with BLAKE3 content address",
+    "controlled against Yjs/Automerge/Loro on 600 seeded schedules; 114 000-case fuzz campaign with 0 failures"
+  ],
+  "docs": [
+    "README.md",
+    "CONTRIBUTING.md",
+    "ARCHITECTURE.md",
+    "docs/quickstart.md",
+    "docs/differential.md",
+    "docs/fuzzing.md",
+    "docs/performance.md",
+    "STATUS.md",
+    "CLAIMS.md"
   ],
   "entry": "examples/quickstart"
 }
