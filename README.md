@@ -6,9 +6,9 @@
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
-    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2f2a6b?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
-    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.23-2f2a6b?style=flat-square" alt="Blood toolchain 0.0.23"/></a>
-    <a href="fibrine.verify"><img src="https://img.shields.io/badge/convergence-Proof.Proved-2f2a6b?style=flat-square" alt="Convergence models return Proof.Proved"/></a>
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-b01832?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.23-b01832?style=flat-square" alt="Blood toolchain 0.0.23"/></a>
+    <a href="fibrine.verify"><img src="https://img.shields.io/badge/convergence-Proof.Proved-b01832?style=flat-square" alt="Convergence models return Proof.Proved"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
