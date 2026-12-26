@@ -1,146 +1,210 @@
-# fibrine
+<div align="center">
+  <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png" alt="fibrine Logo" width="300"/>
+  <p>
+    <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 171 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.23.
+  </p>
+  <p>
+    <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2f2a6b?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.23-2f2a6b?style=flat-square" alt="Blood toolchain 0.0.23"/></a>
+    <a href="fibrine.verify"><img src="https://img.shields.io/badge/convergence-Proof.Proved-2f2a6b?style=flat-square" alt="Convergence models return Proof.Proved"/></a>
+  </p>
+  <p>
+    <a href="#quickstart">Quickstart</a> •
+    <a href="#features">Features</a> •
+    <a href="#how-it-works">How it works</a> •
+    <a href="#usage">Usage</a> •
+    <a href="#status">Status</a> •
+    <a href="#learn-more">Learn more</a>
+  </p>
+</div>
 
-[![ci](https://github.com/elcoosp/fibrine/actions/workflows/ci.yml/badge.svg)](https://github.com/elcoosp/fibrine/actions/workflows/ci.yml)
+## Quickstart
 
-> The first CRDT whose convergence is **proven in-language** — for Blood.
+Requires [Blood](https://github.com/anomalyco/blood) 0.0.23 (Linux or macOS).
 
-fibrine is the reference CRDT library for [Blood](https://github.com/anomalyco/blood): pure
-state-based replicated data types whose merge laws are machine-checked with `pkg/verify`, whose
-synchronisation uses Merkle range reconciliation over `pkg/merkle`, and which carry no garbage
-collector, no `unsafe`, and no FFI.
+```bash
+git clone https://github.com/elcoosp/fibrine
+cd fibrine
+export PATH="$HOME/.blood/bin:$PATH"
+blood pkg fetch
+blood run quickstart.main
+```
 
-MIT OR Apache-2.0 · Blood 0.0.23.
+```text
+fibrine: converged
+```
 
-**Status (2026-12-26):** pre-1.0 (`0.1.0`). Distribution: `awesome-blood` PR
-[hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)
-is open; the HOL listing follows the merge (no HOL badge yet — none is shown).
+Run the gates that guard every change:
 
-## At a glance
+```bash
+blood check
+blood lint
+blood test
+```
 
-- **Proven models** — ten `Proof.Proved` convergence models in `fibrine.verify`: LWW register,
-  MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text sequence, Fugue text sequence,
-  rich-text marks, `DocMap`, and sync-protocol linearizability.
-- **Sync** — Merkle range reconciliation over `pkg/merkle` (BLAKE3, RFC 6962): a one-operation
-  divergence on a 200-operation log transfers one leaf.
-- **Codec** — columnar (SoA) op-log encoding with a BLAKE3 content address; byte-identical on
-  every host.
-- **Guarantees** — zero `unsafe`, zero FFI, zero GC (`caps: []`) in every library package (only the
-  browser demo `fibrine.wasm` exports one wasm hook, and `fibrine.persist` declares `.Fs`).
-- **Evidence** — controlled vs Yjs/Automerge/Loro in `docs/differential.md` (600 schedules), a
-  114 000-case fuzz campaign in `docs/fuzzing.md`, and a bench ledger + SLO in
-  `docs/performance.md`.
+```text
+ok: check
+ok: 0 lint findings
+ok listed=0 picked=171 executed=38 passed=171 failed=0 skipped=0 refused=0 cached=133
+```
 
-## Five lines
+Watch the prover itself, on the models alone:
+
+```bash
+blood test -k 'convergence proof' fibrine.verify
+```
+
+```text
+ok listed=0 picked=9 executed=9 passed=9 failed=0 skipped=0 refused=0
+```
+
+<details>
+<summary>Run the full stack: document, text, sync, undo and persistence</summary>
+
+```bash
+blood run collab_doc.main
+```
+
+```text
+collab-doc: converged
+title: Fibrine field notes (reviewed)
+meta.revision: 2
+body: steady note: Fibrine holds
+notes: gammabetaalpha
+```
+
+The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough is
+[`docs/quickstart.md`](docs/quickstart.md).
+</details>
+
+## Features
+
+- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Ten models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, sync linearizability.
+- **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
+- **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase sends at most 3.7% of a full-log broadcast (`fibrine.sync/chaos_tests.blood`).
+- **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
+- **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as columnar (SoA) cells with a BLAKE3 content address, and ships a Snappy frame codec that compresses repetitive logs 16–17×; `fibrine.persist` round-trips that log through `pkg/kv`.
+- **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/differential.md)).
+- **Fuzzed, not just tested.** 34 seeded suites and 114 000 cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md)).
+
+## How it works
+
+fibrine is a workspace of small packages, one per design layer. Data types live in `fibrine.core`;
+sequences and rich text build on them in `fibrine.text` and `fibrine.richtext`; `fibrine.doc`
+composes them into a document; `fibrine.sync` turns every local operation into a log entry that is
+range-reconciled over a Merkle index; `fibrine.store` and `fibrine.persist` own the bytes; and
+`fibrine.verify` binds each CRDT into a `verify.Model` that the prover explores exhaustively.
+
+```mermaid
+flowchart TD
+    core["fibrine.core — LWW, MV, OR-Set, PN-counter, LWW-map, clocks"]
+    text["fibrine.text — RGA, Fugue, replicas, ops"]
+    rt["fibrine.richtext — marks with expand semantics"]
+    doc["fibrine.doc — DocMap: scalars, nested maps, text values"]
+    undo["fibrine.undo — local-aware undo and redo"]
+    sync["fibrine.sync — OpLog, state vector, Merkle range reconciliation"]
+    store["fibrine.store — columnar codec, content address"]
+    persist["fibrine.persist — pkg/kv persistence"]
+    verify["fibrine.verify — models, proofs, mutation gates"]
+    wasm["fibrine.wasm — wasm32 cdylib + demo.html"]
+
+    core --> text
+    text --> rt
+    text --> doc
+    doc --> undo
+    core --> sync
+    text --> sync
+    sync --> store
+    store --> persist
+    wasm --> core
+    wasm --> text
+    verify -. proves .-> core
+    verify -. proves .-> text
+    verify -. proves .-> doc
+    verify -. proves .-> sync
+```
+
+## Usage
+
+### Text
 
 ```blood
 let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
 let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
 let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "hello")
 fibrine.text.TextReplica.apply(mut b, ops)
-assert fibrine.text.TextReplica.text(a.clone()) == fibrine.text.TextReplica.text(b.clone())
+let same: bool = fibrine.text.TextReplica.text(a) == fibrine.text.TextReplica.text(b)
 ```
 
-A working, compiling example lives in [`examples/quickstart`](examples/quickstart); the full-stack
-walkthrough is [`docs/quickstart.md`](docs/quickstart.md) (`examples/collab-doc`).
+This is the compiled example in [`examples/quickstart`](examples/quickstart). `FugueReplica`
+exposes the same insert/apply/text shape for the maximal non-interleaving sequence.
 
-## Quick links
+### Sync
 
-| Doc | Read it for |
-|---|---|
-| [`docs/quickstart.md`](docs/quickstart.md) | full-stack walkthrough: doc + text + sync + undo + persist |
-| [`docs/differential.md`](docs/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
-| [`docs/fuzzing.md`](docs/fuzzing.md) | 34 seeded suites, 114 000 cases, 0 failures |
-| [`docs/performance.md`](docs/performance.md) | bench ledger, throughput and SLO ceilings |
-| [`STATUS.md`](STATUS.md) | gate ratchet: what is green and the defects proofs caught |
-| [`CLAIMS.md`](CLAIMS.md) | every claim and where it is checked |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | layers, canonical shapes, design invariants |
-| [`ROADMAP.md`](ROADMAP.md) | waves W0–W8 and their gates |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the five commands, the rules, how to add a CRDT |
+```blood
+let rounds: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+```
 
-## What is in the box
+`sync_round` pulls from the peer, absorbs the reply and repeats until both state vectors and
+Merkle roots match. `fibrine.sync.reconcile` gives you the raw differing ranges, `fibrine.sync.pull`
+and `absorb` the message-level primitives, and `op_inclusion_proof` / `verify_op_inclusion` an
+auditable inclusion proof for a single operation.
+
+### Documents, undo and persistence
+
+`fibrine.doc.DocMap` holds LWW scalars, nested maps and collaborative text values under one map.
+`fibrine.undo.UndoStack` undoes only local operations without touching remote ones.
+`fibrine.persist.save_log` / `load_log` store an op log in `pkg/kv` and surface corrupt bytes as
+typed errors.
+
+### Packages
 
 | Package | What it gives you |
 |---|---|
 | `fibrine.core` | `Lww`, `Mv`, `OrSet` (add-wins), `PnCounter`, `LwwMap`, `Lamport`, `OpId`, `Stamp` |
-| `fibrine.text` | `Fugue` (maximal non-interleaving) and `Rga` sequences, replicas, ops, stable positions, tombstones, state merge |
-| `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) with expand semantics |
-| `fibrine.doc` | `DocMap`: LWW scalars, recursive nested maps, collaborative text values |
+| `fibrine.text` | `Fugue` and `Rga` sequences, replicas, ops, stable positions, tombstones, state merge |
+| `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) |
+| `fibrine.doc` | `DocMap` collaborative document |
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
-| `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
-| `fibrine.store` | columnar (SoA) op-log encoding, BLAKE3 content address |
-| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (caps: `.Fs`) |
-| `fibrine.wasm` | wasm32 cdylib + self-contained browser demo (`demo.html`) |
-| `fibrine.verify` | convergence models + exhaustive proofs (`pkg/verify`) |
-| `fibrine.obs` | deterministic merge workload + throughput bench |
+| `fibrine.undo` | local-aware `UndoStack` and `UndoGroup` |
+| `fibrine.store` | columnar op-log encoding, Snappy frame codec, BLAKE3 content address |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (`caps: [.Fs]`) |
+| `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
+| `fibrine.obs` | deterministic merge workload and throughput bench |
+| `fibrine.wasm` | wasm32 cdylib plus a self-contained `demo.html` |
 
-## The proof
+## Compared to alternatives
 
-`fibrine.verify` binds each CRDT into a `verify.Model` whose state is **two replicas plus delivery
-flags**, whose actions are local operations and merges in either direction, and whose invariant is
+Yjs, Automerge and Loro are general-purpose CRDTs in JavaScript or Rust with years of production
+use; if you are not writing Blood, use one of them. fibrine differs on one thing: its merge laws
+are proved in-language rather than established only by tests. On the 600 seeded schedules of
+[`docs/differential.md`](docs/differential.md) — sequential edits, concurrent regions, concurrent
+deletes — all five implementations produce the same final text for every schedule (Yjs 600/600,
+Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 
-```
-merge(a, b) == merge(b, a)            // commutative
-merge(a, a) == a                      // idempotent
-merge(merge(a, b), a) == merge(a, merge(b, a))   // associative
-a_got_b && b_got_a  =>  a == b        // converges
-```
+## Status
 
-`verify.Spec.explore` walks the whole reachable state space breadth-first and returns
-`Proof.Proved` only when every state and edge was checked.
+> [!IMPORTANT]
+> fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.23. No release tag has been cut yet; depend on `main`.
 
-| Model | Verdict |
+- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (171 passing) on `ubuntu-latest` and `macos-14`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
+- **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.
+- **HOL scan:** 92/100 (A), gate clear. Three accepted findings are disclosed in [`SECURITY.md`](SECURITY.md): BLAKE3 content addressing in `fibrine.store`, the `pkg/merkle` dependency in `fibrine.sync`, and the single wasm export hook in `fibrine.wasm`.
+- **Performance record:** `bench/ledger.jsonl` and [`docs/performance.md`](docs/performance.md) — `OrSet.merge` at 492 307 ops/s in release (n = 200, Mac mini arm64), Fugue append 146.7× faster at n = 1000 after the complexity pass.
+
+## Learn more
+
+| Doc | Read it for |
 |---|---|
-| LWW register | `Proof.Proved` |
-| MV register | `Proof.Proved` |
-| Add-wins OR-Set | `Proof.Proved` |
-| PN-counter | `Proof.Proved` |
-| LWW-map | `Proof.Proved` |
-| RGA text sequence | `Proof.Proved` |
-| Fugue text sequence | `Proof.Proved` |
-| rich-text marks | `Proof.Proved` |
-| sync protocol linearizability | `Proof.Proved` |
-| DocMap | `Proof.Proved` |
-
-```sh
-export PATH="$HOME/.blood/bin:$PATH"
-blood test -k 'convergence proof' fibrine.verify
-```
-
-The proofs are not decoration: they caught real defects during development (see
-[`STATUS.md`](STATUS.md)).
-
-## Sync: Merkle range reconciliation
-
-Each agent's operations are hashed into a domain-separated Merkle tree (`pkg/merkle`, BLAKE3,
-RFC 6962 shape). Two peers compare roots and bisect the ranges that differ, so a peer receives
-exactly the operations it lacks — a one-operation divergence on a 200-operation log transfers one
-leaf. `absorb` is idempotent and `pull` recomputes the plan, so drops, duplicates and reordering
-are harmless.
-
-```blood
-let a: fibrine.sync.OpLog = ...
-let b: fibrine.sync.OpLog = ...
-let rounds: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)   // both converge
-```
-
-## Design notes
-
-- **Canonical shapes.** Every type keeps its state canonical (sorted, no dead entries) so that
-  convergence is value equality `a == b`, and encodings are byte-identical on every host.
-- **Zero `unsafe`, zero FFI, no GC.** Every library package declares `caps: []`.
-- **No reimplementation.** Trees and hashing come from `pkg/merkle`; models and exploration from
-  `pkg/verify`.
-- See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`CLAIMS.md`](CLAIMS.md),
-  [`STATUS.md`](STATUS.md), [`docs/fuzzing.md`](docs/fuzzing.md),
-  [`docs/performance.md`](docs/performance.md).
-
-## Develop
-
-```sh
-export PATH="$HOME/.blood/bin:$PATH"
-blood check
-blood lint
-blood test
-```
-
-The full command list and contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+| [`docs/quickstart.md`](docs/quickstart.md) | full-stack walkthrough: doc, text, sync, undo, persist |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | layers, canonical shapes, design invariants |
+| [`STATUS.md`](STATUS.md) | gate ratchet: what is green and the defects the proofs caught |
+| [`CLAIMS.md`](CLAIMS.md) | every claim and where it is checked |
+| [`ROADMAP.md`](ROADMAP.md) | waves W0–W8 and their gates |
+| [`docs/differential.md`](docs/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
+| [`docs/fuzzing.md`](docs/fuzzing.md) | 34 seeded suites, 114 000 cases, 0 failures |
+| [`docs/performance.md`](docs/performance.md) | bench ledger, throughput and SLO ceilings |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the five commands, the rules, how to add a CRDT |
+| [`SECURITY.md`](SECURITY.md) | private reporting, supported line, trust boundary |
