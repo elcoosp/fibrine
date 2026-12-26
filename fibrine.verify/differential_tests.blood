@@ -32,7 +32,14 @@ priv fn raw_to_log(ops: Vec<RawOp>) -> fibrine.sync.OpLog {
     log
 }
 
-/// Deduplicate by id (first occurrence wins, matching `OpLog.append`) and sort by `OpId` order.
+/// Order two raw ops by `(agent, seq)` — the `OpLog` canonical order.
+priv fn raw_cmp(a: RawOp, b: RawOp) -> std.Ordering {
+    let by_agent: std.Ordering = a.agent.cmp(b.agent)
+    if by_agent != std.Ordering.Equal { return by_agent }
+    a.seq.cmp(b.seq)
+}
+
+/// Deduplicate by id (first occurrence wins, matching `OpLog.append`) and sort by `(agent, seq)`.
 priv fn naive_canonical(ops: Vec<RawOp>) -> Vec<RawOp> {
     let out: Vec<RawOp> = []
     for o in ops {
@@ -46,11 +53,7 @@ priv fn naive_canonical(ops: Vec<RawOp>) -> Vec<RawOp> {
             out.push(RawOp { agent: o.agent, time: o.time, seq: o.seq, payload: o.payload.clone() })
         }
     }
-    out.sort_by { a, b =>
-        let ia: fibrine.core.OpId = fibrine.core.OpId.new(a.agent, a.time, a.seq)
-        let ib: fibrine.core.OpId = fibrine.core.OpId.new(b.agent, b.time, b.seq)
-        ia.cmp(ib)
-    }
+    out.sort_by { a, b => raw_cmp(a, b) }
     out
 }
 

@@ -83,3 +83,12 @@ test "clock: lamport tick and observe" {
     let c3: Lamport = Lamport.observe(mut c2, 2u64)
     assert c3.time == 12u64
 }
+
+test "opid: ordered by lamport time first, then agent, then seq" {
+    let early: OpId = OpId.new(1u32, 5u64, 1u64)
+    let late: OpId = OpId.new(2u32, 2u64, 1u64)
+    assert late < early
+    assert early > late
+    assert OpId.new(1u32, 2u64, 1u64) < OpId.new(2u32, 2u64, 1u64)
+    assert OpId.new(1u32, 2u64, 1u64) < OpId.new(1u32, 2u64, 2u64)
+}

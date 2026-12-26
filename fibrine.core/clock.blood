@@ -11,8 +11,8 @@ namespace fibrine.core
 /// concurrent operations.
 @derive(Copy, Eq, Ord, Hash, Show)
 pub struct OpId {
-    pub agent: u32
     pub time: u64
+    pub agent: u32
     pub seq: u64
 }
 

@@ -77,13 +77,21 @@ pub fn OpLog.new() -> OpLog {
     OpLog { ops: Vec.new<OpRecord>() }
 }
 
-/// Append an operation, keeping the log sorted and ignoring a duplicate id.
+/// Order two records by `(agent, seq)` — the log's canonical order, independent of OpId's
+/// Lamport-time ordering.
+priv fn record_cmp(a: OpRecord, b: OpRecord) -> std.Ordering {
+    let by_agent: std.Ordering = a.id.agent.cmp(b.id.agent)
+    if by_agent != std.Ordering.Equal { return by_agent }
+    a.id.seq.cmp(b.id.seq)
+}
+
+/// Append an operation, keeping the log sorted by `(agent, seq)` and ignoring a duplicate id.
 pub fn OpLog.append(mut log: OpLog, id: fibrine.core.OpId, move payload: Vec<u8>) {
     for r in log.ops {
         if r.id == id { return }
     }
     log.ops.push(OpRecord { id: id, payload: payload })
-    log.ops.sort_by { a, b => a.id.cmp(b.id) }
+    log.ops.sort_by { a, b => record_cmp(a, b) }
 }
 
 /// The log's state vector.

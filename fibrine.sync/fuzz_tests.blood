@@ -8,7 +8,11 @@ priv fn fz_next(state: u64) -> u64 {
 
 priv fn fz_canonical(log: OpLog) -> bool {
     for i in 0..log.ops.len() {
-        if i > 0u64 && !(log.ops[i - 1u64].id < log.ops[i].id) { return false }
+        if i > 0u64 {
+            let p: fibrine.core.OpId = log.ops[i - 1u64].id
+            let c: fibrine.core.OpId = log.ops[i].id
+            if p.agent > c.agent || (p.agent == c.agent && p.seq >= c.seq) { return false }
+        }
     }
     true
 }
