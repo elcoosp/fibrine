@@ -1,4 +1,7 @@
 /// fibrine.wasm — browser/wasm32 demonstration of the fibrine CRDT library.
+/// The `ffi` entry is the single wasm export hook (`fibrine_demo_run`): the cdylib must export one
+/// symbol for demo.html to call. It declares no imports and no other package in the workspace
+/// declares FFI.
 Package {
     name: "fibrine.wasm"
     version: "0.1.0"

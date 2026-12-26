@@ -24,7 +24,8 @@ is open; the HOL listing follows the merge (no HOL badge yet — none is shown).
   divergence on a 200-operation log transfers one leaf.
 - **Codec** — columnar (SoA) op-log encoding with a BLAKE3 content address; byte-identical on
   every host.
-- **Guarantees** — zero `unsafe`, zero FFI, zero GC (`caps: []`) in every library package.
+- **Guarantees** — zero `unsafe`, zero FFI, zero GC (`caps: []`) in every library package (only the
+  browser demo `fibrine.wasm` exports one wasm hook, and `fibrine.persist` declares `.Fs`).
 - **Evidence** — controlled vs Yjs/Automerge/Loro in `docs/differential.md` (600 schedules), a
   114 000-case fuzz campaign in `docs/fuzzing.md`, and a bench ledger + SLO in
   `docs/performance.md`.

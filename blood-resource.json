@@ -1,51 +1,84 @@
 {
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.1.0.schema.json",
+  "specVersion": "1.1.0",
   "name": "fibrine",
-  "repo": "https://github.com/elcoosp/fibrine",
-  "description": "The reference CRDT library for Blood: convergence proven in-language with pkg/verify, Merkle range reconciliation with pkg/merkle, no GC, no unsafe.",
-  "language": "blood",
-  "toolchain": "0.0.23",
-  "license": "MIT OR Apache-2.0",
   "version": "0.1.0",
-  "tags": [
+  "kind": "package",
+  "summary": "Reference CRDT library for Blood: LWW and MV registers, add-wins OR-Set, PN-counter, RGA and Fugue text, documents, undo, persistence and Merkle range sync, with merge laws proven in-language.",
+  "url": "https://github.com/elcoosp/fibrine",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/elcoosp/fibrine"
+  },
+  "documentation": "https://github.com/elcoosp/fibrine/blob/main/docs/quickstart.md",
+  "license": "MIT OR Apache-2.0",
+  "blood": {
+    "testedVersions": [
+      "0.0.23"
+    ],
+    "notes": "Tested against Blood 0.0.23, the toolchain pinned in workspace.blood. Blood is pre-alpha and makes no compatibility promise before 1.0."
+  },
+  "platforms": [
+    "linux",
+    "macos",
+    "wasm",
+    "web"
+  ],
+  "maturity": "beta",
+  "topics": [
     "crdt",
     "local-first",
     "collaborative",
     "text-editing",
     "merkle",
     "verification",
-    "proofs",
-    "distributed"
+    "distributed",
+    "proofs"
   ],
-  "packages": [
-    "fibrine.core",
-    "fibrine.text",
-    "fibrine.richtext",
-    "fibrine.doc",
-    "fibrine.sync",
-    "fibrine.undo",
-    "fibrine.store",
-    "fibrine.persist",
-    "fibrine.wasm",
-    "fibrine.verify",
-    "fibrine.obs"
+  "maintainers": [
+    {
+      "github": "elcoosp"
+    }
   ],
-  "highlights": [
-    "merge laws proven with pkg/verify (Proof.Proved) for LWW, MV, OR-Set, PN-counter, LWW-map, RGA, Fugue, rich-text marks, DocMap and sync linearizability",
-    "Merkle range reconciliation built on pkg/merkle",
-    "zero unsafe, zero FFI, no garbage collector",
-    "columnar op-log encoding with BLAKE3 content address",
-    "controlled against Yjs/Automerge/Loro on 600 seeded schedules; 114 000-case fuzz campaign with 0 failures"
-  ],
-  "docs": [
-    "README.md",
-    "CONTRIBUTING.md",
-    "ARCHITECTURE.md",
-    "docs/quickstart.md",
-    "docs/differential.md",
-    "docs/fuzzing.md",
-    "docs/performance.md",
-    "STATUS.md",
-    "CLAIMS.md"
-  ],
-  "entry": "examples/quickstart"
+  "usage": {
+    "summary": "Clone the repository, run the workspace gates with the Blood 0.0.23 toolchain, or run the full-stack collaborative-document example.",
+    "commands": [
+      {
+        "label": "Clone the repository",
+        "command": "git clone https://github.com/elcoosp/fibrine"
+      },
+      {
+        "label": "Run the workspace gates",
+        "command": "blood check && blood lint && blood test"
+      },
+      {
+        "label": "Run the collaborative document example",
+        "command": "blood run collab_doc.main"
+      }
+    ]
+  },
+  "safety": {
+    "notes": [
+      "Blood and this library are pre-alpha software; review the security boundaries before use with real data.",
+      "fibrine.store and pkg/merkle use Blood's BLAKE3 for content addressing and Merkle hashing; Blood's cryptography has not been audited, so these digests are checksums of public data, not a security boundary.",
+      "fibrine.wasm is a browser demonstration package and is the only member that declares an FFI export hook; the library packages declare no FFI, no unsafe and no GC."
+    ]
+  },
+  "links": [
+    {
+      "label": "Documentation",
+      "url": "https://github.com/elcoosp/fibrine/blob/main/README.md",
+      "kind": "documentation"
+    },
+    {
+      "label": "Quickstart",
+      "url": "https://github.com/elcoosp/fibrine/blob/main/docs/quickstart.md",
+      "kind": "documentation"
+    },
+    {
+      "label": "Source",
+      "url": "https://github.com/elcoosp/fibrine",
+      "kind": "source"
+    }
+  ]
 }
