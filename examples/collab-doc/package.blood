@@ -1,0 +1,17 @@
+/// collab-doc — the full fibrine stack in one deterministic scenario.
+Package {
+    name: "collab-doc"
+    version: "0.1.0"
+    entry: "collab_doc.main"
+    caps: [.Stdio, .Fs]
+    test_caps: [.Stdio, .Fs]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.doc" }
+        Dep { name: "fibrine.sync" }
+        Dep { name: "fibrine.undo" }
+        Dep { name: "fibrine.persist", caps: [.Fs] }
+        Dep { name: "fibrine.store" }
+    ]
+}

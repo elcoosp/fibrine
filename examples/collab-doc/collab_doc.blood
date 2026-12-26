@@ -1,0 +1,244 @@
+/// collab-doc — the full fibrine stack in one deterministic scenario.
+///
+/// Three replicas build a [[fibrine.doc.DocMap]] (title, nested meta map, collaborative RGA body),
+/// exchange a Fugue notes line through the Merkle sync protocol (`OpLog` + `sync_round`), merge the
+/// document state, undo a local edit, and print the converged document.
+namespace collab_doc
+
+/// One replica of the collaborative document.
+pub struct Replica {
+    pub agent: u32
+    pub doc: fibrine.doc.DocMap
+    pub body: fibrine.text.TextReplica
+    pub notes: fibrine.text.FugueReplica
+    pub undo: fibrine.undo.UndoStack
+    pub log: fibrine.sync.OpLog
+    pub clock: u64
+}
+
+/// A fresh, empty replica for `agent`.
+pub fn Replica.new(agent: u32) -> Replica {
+    Replica {
+        agent: agent,
+        doc: fibrine.doc.DocMap.new(),
+        body: fibrine.text.TextReplica.new(agent),
+        notes: fibrine.text.FugueReplica.new(agent),
+        undo: fibrine.undo.UndoStack.new(),
+        log: fibrine.sync.OpLog.new(),
+        clock: 0u64,
+    }
+}
+
+/// Advance the replica's document clock and return the next stamp.
+priv fn tick(mut r: Replica) -> fibrine.core.Stamp {
+    r.clock += 1u64
+    fibrine.core.Stamp.new(r.clock, r.agent)
+}
+
+/// Write the `title` scalar.
+priv fn set_title(mut r: Replica, title: str) {
+    let s: fibrine.core.Stamp = tick(mut r)
+    fibrine.doc.DocMap.set_str(mut r.doc, "title", title, s)
+}
+
+/// Write the nested `meta` map with the integer `revision`.
+priv fn put_revision(mut r: Replica, revision: i64) {
+    let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    let inner: fibrine.core.Stamp = tick(mut r)
+    fibrine.doc.DocMap.set_int(mut nested, "revision", revision, inner)
+    let outer: fibrine.core.Stamp = tick(mut r)
+    fibrine.doc.DocMap.set_map(mut r.doc, "meta", nested, outer)
+}
+
+/// Store the local RGA editor state under `body`.
+priv fn put_body(mut r: Replica) {
+    let s: fibrine.core.Stamp = tick(mut r)
+    fibrine.doc.DocMap.set_text(mut r.doc, "body", r.body.rga.clone(), s)
+}
+
+/// Adopt the baseline document and body authored by agent 1.
+priv fn adopt(mut r: Replica, base_doc: fibrine.doc.DocMap, base_rga: fibrine.text.Rga, base_clock: u64) {
+    r.doc = fibrine.doc.DocMap.merge(r.doc, base_doc)
+    fibrine.text.TextReplica.merge_from(mut r.body, base_rga)
+    r.clock = base_clock
+}
+
+/// Merge three document states (associative, so any fold order gives the same map).
+priv fn merge_docs(a: fibrine.doc.DocMap, b: fibrine.doc.DocMap, c: fibrine.doc.DocMap) -> fibrine.doc.DocMap {
+    fibrine.doc.DocMap.merge(fibrine.doc.DocMap.merge(a, b), c)
+}
+
+/// Install a converged document on a replica and align its local RGA editor with it.
+priv fn install_doc(mut r: Replica, merged: fibrine.doc.DocMap) {
+    r.doc = fibrine.doc.DocMap.merge(r.doc, merged)
+    match fibrine.doc.DocMap.get_text(r.doc, "body") {
+        Option.Some { value: rga } => fibrine.text.TextReplica.merge_from(mut r.body, rga),
+        Option.None => (),
+    }
+}
+
+/// The visible text stored under the document's `body` key.
+pub fn doc_body(doc: fibrine.doc.DocMap) -> str {
+    match fibrine.doc.DocMap.get_text(doc, "body") {
+        Option.Some { value: rga } => fibrine.text.Rga.text(rga),
+        Option.None => "",
+    }
+}
+
+/// Run the deterministic three-replica scenario and return the converged replicas.
+pub fn scenario() -> Vec<Replica> {
+    let r1: Replica = Replica.new(1u32)
+    let r2: Replica = Replica.new(2u32)
+    let r3: Replica = Replica.new(3u32)
+
+    // Agent 1 authors the baseline: title, nested meta map, and the first body text.
+    set_title(mut r1, "Fibrine field notes")
+    put_revision(mut r1, 1i64)
+    let _seed: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r1.body, 0u64, "Fibrine ")
+    put_body(mut r1)
+
+    let base_clock: u64 = r1.clock
+    let base_doc: fibrine.doc.DocMap = r1.doc.clone()
+    let base_rga: fibrine.text.Rga = r1.body.rga.clone()
+    adopt(mut r2, base_doc, base_rga, base_clock)
+    adopt(mut r3, base_doc, base_rga, base_clock)
+
+    // Concurrent body edits through the RGA editor.
+    let _e1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r1.body, 8u64, "holds")
+    put_body(mut r1)
+    let _e2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r2.body, 0u64, "note: ")
+    put_body(mut r2)
+    let _e3: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r3.body, 8u64, "steady ")
+    put_body(mut r3)
+
+    // Concurrent metadata edits: a newer LWW title and a nested-map integer write.
+    set_title(mut r2, "Fibrine field notes (reviewed)")
+    put_revision(mut r3, 2i64)
+
+    // A local edit on agent 1 that is undone before the replicas exchange state.
+    let scratch: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r1.body, 0u64, "TEMP ")
+    fibrine.undo.UndoStack.record_rga_insert(mut r1.undo, scratch)
+    let _touched: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut r1.undo, mut r1.body)
+    put_body(mut r1)
+
+    // Fugue notes, each logged as wire-encoded operations and reconciled through the Merkle sync.
+    let n1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r1.notes, 0u64, "alpha")
+    fibrine.sync.log_ops(mut r1.log, n1)
+    let n2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r2.notes, 0u64, "beta")
+    fibrine.sync.log_ops(mut r2.log, n2)
+    let n3: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r3.notes, 0u64, "gamma")
+    fibrine.sync.log_ops(mut r3.log, n3)
+
+    let _r1: Vec<u64> = fibrine.sync.sync_round(mut r1.log, mut r2.log)
+    let _r2: Vec<u64> = fibrine.sync.sync_round(mut r2.log, mut r3.log)
+    let _r3: Vec<u64> = fibrine.sync.sync_round(mut r1.log, mut r2.log)
+
+    fibrine.sync.replay(mut r1.notes, r1.log)
+    fibrine.sync.replay(mut r2.notes, r2.log)
+    fibrine.sync.replay(mut r3.notes, r3.log)
+
+    // Join the three document states.
+    let merged: fibrine.doc.DocMap = merge_docs(r1.doc, r2.doc, r3.doc)
+    install_doc(mut r1, merged)
+    install_doc(mut r2, merged)
+    install_doc(mut r3, merged)
+
+    [r1, r2, r3]
+}
+
+/// Whether every replica holds the same document, notes text and op log.
+pub fn replicas_agree(rs: Vec<Replica>) -> bool {
+    if rs.len() < 2u64 { return true }
+    let doc0: fibrine.doc.DocMap = rs[0].doc.clone()
+    let notes0: str = fibrine.text.FugueReplica.text(rs[0].notes)
+    let log0: fibrine.sync.OpLog = rs[0].log.clone()
+    let ok: bool = true
+    for i in 1..rs.len() {
+        if rs[i].doc != doc0 { ok = false }
+        if fibrine.text.FugueReplica.text(rs[i].notes) != notes0 { ok = false }
+        if !fibrine.sync.logs_equal(rs[i].log, log0) { ok = false }
+    }
+    ok
+}
+
+/// Entry point: run the scenario, print the converged document, and exit 0 only if every
+/// replica agrees.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let rs: Vec<Replica> = scenario()
+    let ok: bool = replicas_agree(rs)
+    let doc0: fibrine.doc.DocMap = rs[0].doc.clone()
+    let title: str = fibrine.doc.DocMap.get_str(doc0, "title") ?? ""
+    let meta: fibrine.doc.DocMap = fibrine.doc.DocMap.get_map(doc0, "meta") ?? fibrine.doc.DocMap.new()
+    let revision: i64 = fibrine.doc.DocMap.get_int(meta, "revision") ?? 0i64
+    let body: str = doc_body(doc0)
+    let notes: str = fibrine.text.FugueReplica.text(rs[0].notes)
+    try {
+        if ok {
+            std.sys.Stdio.write_out("collab-doc: converged\n")?
+        } else {
+            std.sys.Stdio.write_out("collab-doc: diverged\n")?
+        }
+        std.sys.Stdio.write_out("title: ${title}\n")?
+        std.sys.Stdio.write_out("meta.revision: ${revision}\n")?
+        std.sys.Stdio.write_out("body: ${body}\n")?
+        std.sys.Stdio.write_out("notes: ${notes}\n")?
+    } catch { std.sys.IoError { .. } => return 1u8 }
+    if ok { 0u8 } else { 1u8 }
+}
+
+test "collab-doc: three replicas converge after concurrent edits and undo" {
+    let rs: Vec<Replica> = scenario()
+    assert replicas_agree(rs)
+    let doc0: fibrine.doc.DocMap = rs[0].doc.clone()
+    assert doc0 == rs[1].doc
+    assert doc0 == rs[2].doc
+    let title: str = fibrine.doc.DocMap.get_str(doc0, "title") ?? ""
+    assert title == "Fibrine field notes (reviewed)"
+    let meta: fibrine.doc.DocMap = fibrine.doc.DocMap.get_map(doc0, "meta") ?? fibrine.doc.DocMap.new()
+    let revision: i64 = fibrine.doc.DocMap.get_int(meta, "revision") ?? 0i64
+    assert revision == 2i64
+}
+
+test "collab-doc: the converged body text and notes are what the scenario expects" {
+    let rs: Vec<Replica> = scenario()
+    let body: str = doc_body(rs[0].doc.clone())
+    assert body == "steady note: Fibrine holds"
+    let notes: str = fibrine.text.FugueReplica.text(rs[0].notes)
+    assert notes == "gammabetaalpha"
+    assert notes.contains("alpha") && notes.contains("beta") && notes.contains("gamma")
+}
+
+test "collab-doc: undo is local-aware and keeps a remote edit" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let stack: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+    let ops_a: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "abc")
+    fibrine.undo.UndoStack.record_rga_insert(mut stack, ops_a)
+    let _ops_b: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, 0u64, "XY")
+    fibrine.text.TextReplica.merge_from(mut a, b.rga)
+    fibrine.text.TextReplica.merge_from(mut b, a.rga)
+    let before: str = fibrine.text.TextReplica.text(a)
+    assert fibrine.text.TextReplica.text(a) == fibrine.text.TextReplica.text(b)
+    assert before.contains("abc") && before.contains("XY")
+    let _undone: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut stack, mut a)
+    let after: str = fibrine.text.TextReplica.text(a)
+    assert !after.contains("abc")
+    assert after.contains("XY")
+    assert after == "XY"
+}
+
+test "collab-doc: the synced op log round-trips through fibrine.persist" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let rs: Vec<Replica> = scenario()
+        let log: fibrine.sync.OpLog = rs[0].log.clone()
+        fibrine.persist.save_log("/collab-doc", "oplog", log)?
+        let loaded: Option<fibrine.sync.OpLog> = fibrine.persist.load_log("/collab-doc", "oplog")?
+        let Option.Some { value: back } = loaded else { assert false; return }
+        assert back == log
+        assert fibrine.store.encode_log(back) == fibrine.store.encode_log(log)
+        assert fibrine.store.log_digest(back) == fibrine.store.log_digest(log)
+        let fresh: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(9u32)
+        fibrine.sync.replay(mut fresh, back)
+        assert fibrine.text.FugueReplica.text(fresh) == fibrine.text.FugueReplica.text(rs[0].notes)
+    }
+}

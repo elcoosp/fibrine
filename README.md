@@ -19,7 +19,8 @@ fibrine.text.TextReplica.apply(mut b, ops)
 assert fibrine.text.TextReplica.text(a.clone()) == fibrine.text.TextReplica.text(b.clone())
 ```
 
-A working, compiling example lives in [`examples/quickstart`](examples/quickstart).
+A working, compiling example lives in [`examples/quickstart`](examples/quickstart); the full-stack
+walkthrough is [`docs/quickstart.md`](docs/quickstart.md) (`examples/collab-doc`).
 
 ## What is in the box
 
@@ -95,7 +96,7 @@ let rounds: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)   // both converge
 - **No reimplementation.** Trees and hashing come from `pkg/merkle`; models and exploration from
   `pkg/verify`.
 - See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`ROADMAP.md`](ROADMAP.md), [`CLAIMS.md`](CLAIMS.md),
-  [`STATUS.md`](STATUS.md).
+  [`STATUS.md`](STATUS.md), [`docs/fuzzing.md`](docs/fuzzing.md), [`docs/performance.md`](docs/performance.md).
 
 ## Develop
 

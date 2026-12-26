@@ -1,0 +1,385 @@
+namespace fibrine.sync
+
+/// Test helpers for the audit inclusion proofs. Every helper is `aud_`-prefixed: this package
+/// shares one namespace, so private names must not collide with the other test files.
+priv fn aud_op(agent: u32, seq: u64) -> OpRecord {
+    OpRecord { id: fibrine.core.OpId.new(agent, seq, seq), payload: std.bytes.of_str("op-${agent}-${seq}") }
+}
+
+priv fn aud_append(mut log: OpLog, agent: u32, seq: u64) {
+    let r: OpRecord = aud_op(agent, seq)
+    OpLog.append(mut log, r.id, r.payload.clone())
+}
+
+/// Agent 1: 5 ops, agent 2: 3 ops, agent 7: 1 op — 9 ops across tree sizes 5, 3 and 1 (odd
+/// tails at every size).
+priv fn aud_small_log() -> OpLog {
+    let log: OpLog = OpLog.new()
+    for i in 1..=5u64 { aud_append(mut log, 1u32, i) }
+    for i in 1..=3u64 { aud_append(mut log, 2u32, i) }
+    aud_append(mut log, 7u32, 1u64)
+    log
+}
+
+priv fn aud_single_agent_log() -> OpLog {
+    let log: OpLog = OpLog.new()
+    for i in 1..=5u64 { aud_append(mut log, 2u32, i) }
+    log
+}
+
+/// Position of `id` among its agent's operations in log order, computed independently of the
+/// code under test by a plain scan of the log.
+priv fn aud_leaf_index(log: OpLog, id: fibrine.core.OpId) -> Option<u64> {
+    let idx: u64 = 0u64
+    let found: Option<u64> = Option.None
+    for r in log.ops {
+        if r.id.agent == id.agent {
+            if r.id == id { found = Option.Some(idx) }
+            idx += 1u64
+        }
+    }
+    found
+}
+
+priv fn aud_index(log: OpLog, id: fibrine.core.OpId) -> u64 {
+    match aud_leaf_index(log, id) {
+        Option.Some(i) => i,
+        Option.None => { assert false; 0u64 },
+    }
+}
+
+priv fn aud_proof(log: OpLog, id: fibrine.core.OpId) -> Option<merkle.Proof> {
+    try { op_inclusion_proof(log, id)? } catch {
+        _ => { assert false; Option.None },
+    }
+}
+
+priv fn aud_expect(log: OpLog, id: fibrine.core.OpId) -> merkle.Proof {
+    match aud_proof(log, id) {
+        Option.Some(p) => p,
+        Option.None => { assert false; merkle.Proof.new(.Blake3, 0u64, 0u64, []) },
+    }
+}
+
+priv fn aud_other_payload(log: OpLog, id: fibrine.core.OpId) -> Option<Vec<u8>> {
+    let out: Option<Vec<u8>> = Option.None
+    for r in log.ops {
+        if r.id.agent == id.agent && !(r.id == id) {
+            out = Option.Some(r.payload.clone())
+        }
+    }
+    out
+}
+
+priv fn aud_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+/// Copy of `payload` with the low bit of its first byte flipped (same length, different content).
+priv fn aud_tamper(payload: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = payload.clone()
+    let dst: [u8] = out.slice_mut(0, out.len())
+    dst[0] = dst[0] ^ 0x01u8
+    out
+}
+
+priv fn aud_prefix(bytes: Vec<u8>, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(bytes[i]) }
+    out
+}
+
+priv fn aud_mutated_at(bytes: Vec<u8>, at: u64) -> Vec<u8> {
+    let out: Vec<u8> = bytes.clone()
+    let dst: [u8] = out.slice_mut(0, out.len())
+    dst[at] = dst[at] ^ 0x01u8
+    out
+}
+
+priv fn aud_extended(bytes: Vec<u8>, extra: u8) -> Vec<u8> {
+    let out: Vec<u8> = bytes.clone()
+    out.push(extra)
+    out
+}
+
+priv fn aud_try_decode(bytes: [u8]) -> Option<merkle.Proof> {
+    try { Option.Some(merkle.Proof.decode(bytes)?) } catch {
+        merkle.Error.EmptyTree => Option.None,
+        merkle.Error.IndexOutOfRange { .. } => Option.None,
+        merkle.Error.InvalidProofLength { .. } => Option.None,
+        merkle.Error.AlgorithmMismatch { .. } => Option.None,
+        merkle.Error.TreeSizeMismatch { .. } => Option.None,
+        merkle.Error.LeafIndexMismatch { .. } => Option.None,
+        merkle.Error.RootMismatch => Option.None,
+        merkle.Error.InvalidDigestLength { .. } => Option.None,
+        merkle.Error.InvalidHex { .. } => Option.None,
+        merkle.Error.MalformedEncoding { .. } => Option.None,
+    }
+}
+
+priv fn aud_encode(p: merkle.Proof) -> Vec<u8> {
+    try { p.encode()? } catch {
+        _ => { assert false; [] },
+    }
+}
+
+test "audit: every op of a small log has an inclusion proof that verifies against its agent head" {
+    let log: OpLog = aud_small_log()
+    assert log.ops.len() == 9u64
+    let seen: u64 = 0u64
+    for r in log.ops {
+        let head: merkle.TreeHead = agent_head(log, r.id.agent)
+        let idx: u64 = aud_index(log, r.id)
+        let p: merkle.Proof = aud_expect(log, r.id)
+        assert p.alg == merkle.HashAlg.Blake3
+        assert head.alg == merkle.HashAlg.Blake3
+        assert p.leaf_index == idx
+        assert p.tree_size == head.tree_size
+        if r.id.agent == 1u32 {
+            assert head.tree_size == 5u64
+        } else if r.id.agent == 2u32 {
+            assert head.tree_size == 3u64
+        } else {
+            assert head.tree_size == 1u64
+        }
+        assert verify_op_inclusion(head, p, idx, r.payload)
+        assert verify_op_inclusion(head, p, p.leaf_index, r.payload)
+        seen += 1u64
+    }
+    assert seen == 9u64
+    // a leaf that holds the empty payload still verifies (hash_leaf, never raw bytes)
+    let odd: OpLog = OpLog.new()
+    OpLog.append(mut odd, fibrine.core.OpId.new(3u32, 1u64, 1u64), aud_bytes(""))
+    let odd_head: merkle.TreeHead = agent_head(odd, 3u32)
+    let odd_proof: merkle.Proof = aud_expect(odd, fibrine.core.OpId.new(3u32, 1u64, 1u64))
+    assert odd_head.tree_size == 1u64
+    assert verify_op_inclusion(odd_head, odd_proof, 0u64, aud_bytes(""))
+    assert !verify_op_inclusion(odd_head, odd_proof, 0u64, aud_bytes("x"))
+}
+
+test "audit: inclusion rejects a wrong payload" {
+    let log: OpLog = aud_small_log()
+    for r in log.ops {
+        let head: merkle.TreeHead = agent_head(log, r.id.agent)
+        let idx: u64 = aud_index(log, r.id)
+        let p: merkle.Proof = aud_expect(log, r.id)
+        assert verify_op_inclusion(head, p, idx, r.payload)
+        assert !verify_op_inclusion(head, p, idx, aud_tamper(r.payload))
+        assert !verify_op_inclusion(head, p, idx, aud_bytes("x"))
+        assert !verify_op_inclusion(head, p, idx, aud_bytes(""))
+        match aud_other_payload(log, r.id) {
+            Option.Some(o) => assert !verify_op_inclusion(head, p, idx, o),
+            Option.None => { },
+        }
+    }
+    // a proof from another agent's tree never verifies, even with its own payload and index
+    let head1: merkle.TreeHead = agent_head(log, 1u32)
+    let p2: merkle.Proof = aud_expect(log, fibrine.core.OpId.new(2u32, 1u64, 1u64))
+    assert verify_op_inclusion(agent_head(log, 2u32), p2, 0u64, aud_bytes("op-2-1"))
+    assert !verify_op_inclusion(head1, p2, 0u64, aud_bytes("op-2-1"))
+}
+
+test "audit: inclusion rejects a wrong leaf index" {
+    let log: OpLog = aud_small_log()
+    for r in log.ops {
+        let head: merkle.TreeHead = agent_head(log, r.id.agent)
+        let idx: u64 = aud_index(log, r.id)
+        let p: merkle.Proof = aud_expect(log, r.id)
+        assert verify_op_inclusion(head, p, idx, r.payload)
+        assert !verify_op_inclusion(head, p, idx + 1u64, r.payload)
+        assert !verify_op_inclusion(head, p, idx + 7u64, r.payload)
+        if idx > 0u64 {
+            assert !verify_op_inclusion(head, p, idx - 1u64, r.payload)
+            assert !verify_op_inclusion(head, p, 0u64, r.payload)
+        }
+    }
+    // the proof for one leaf never verifies in the slot of another
+    let head: merkle.TreeHead = agent_head(log, 1u32)
+    let p_first: merkle.Proof = aud_expect(log, fibrine.core.OpId.new(1u32, 1u64, 1u64))
+    let p_last: merkle.Proof = aud_expect(log, fibrine.core.OpId.new(1u32, 5u64, 5u64))
+    let first: Vec<u8> = aud_bytes("op-1-1")
+    let last: Vec<u8> = aud_bytes("op-1-5")
+    assert verify_op_inclusion(head, p_first, 0u64, first)
+    assert verify_op_inclusion(head, p_last, 4u64, last)
+    assert !verify_op_inclusion(head, p_first, 4u64, first)
+    assert !verify_op_inclusion(head, p_last, 0u64, last)
+    assert !verify_op_inclusion(head, p_first, 4u64, last)
+    assert !verify_op_inclusion(head, p_last, 0u64, first)
+    assert !verify_op_inclusion(head, p_first, 1u64, first)
+}
+
+test "audit: an operation absent from the log has no inclusion proof" {
+    let log: OpLog = aud_small_log()
+    // unknown agent
+    assert (aud_proof(log, fibrine.core.OpId.new(9u32, 1u64, 1u64))) is Option.None
+    // known agent, seq beyond its log
+    assert (aud_proof(log, fibrine.core.OpId.new(1u32, 99u64, 99u64))) is Option.None
+    assert (aud_proof(log, fibrine.core.OpId.new(2u32, 4u64, 4u64))) is Option.None
+    assert (aud_proof(log, fibrine.core.OpId.new(2u32, 0u64, 0u64))) is Option.None
+    // the agent and seq exist, but the Lamport time differs: ids match on all three fields
+    assert (aud_proof(log, fibrine.core.OpId.new(1u32, 4u64, 5u64))) is Option.None
+    assert (aud_proof(log, fibrine.core.OpId.new(1u32, 5u64, 4u64))) is Option.None
+    // contrast: the real ids do have proofs
+    assert (aud_proof(log, fibrine.core.OpId.new(1u32, 5u64, 5u64))) is Option.Some(_)
+    assert (aud_proof(log, fibrine.core.OpId.new(2u32, 1u64, 1u64))) is Option.Some(_)
+    assert (aud_proof(log, fibrine.core.OpId.new(7u32, 1u64, 1u64))) is Option.Some(_)
+}
+
+test "audit: empty log has the empty head and no proofs" {
+    let log: OpLog = OpLog.new()
+    let head: merkle.TreeHead = agent_head(log, 1u32)
+    assert head.tree_size == 0u64
+    assert head.alg == merkle.HashAlg.Blake3
+    assert head.root == merkle.HashAlg.empty_root(.Blake3)
+    assert log_head(log) == merkle.HashAlg.empty_root(.Blake3)
+    assert (aud_proof(log, fibrine.core.OpId.new(1u32, 1u64, 1u64))) is Option.None
+    assert (aud_proof(log, fibrine.core.OpId.new(0u32, 0u64, 0u64))) is Option.None
+
+    // an agent that made no operation has an empty head too, and nothing verifies against it
+    let nonempty: OpLog = aud_small_log()
+    let ghost: merkle.TreeHead = agent_head(nonempty, 42u32)
+    assert ghost.tree_size == 0u64
+    assert ghost.root == head.root
+    let p: merkle.Proof = aud_expect(nonempty, fibrine.core.OpId.new(1u32, 1u64, 1u64))
+    assert !verify_op_inclusion(head, p, 0u64, aud_bytes("op-1-1"))
+    assert !verify_op_inclusion(ghost, p, 0u64, aud_bytes("op-1-1"))
+    assert !verify_op_inclusion(head, p, 0u64, aud_bytes(""))
+}
+
+test "audit: log_head is a content root over every op in canonical log order" {
+    let log: OpLog = aud_small_log()
+    let d: merkle.Digest = log_head(log)
+    let leaves: Vec<merkle.Digest> = []
+    for r in log.ops {
+        leaves.push(merkle.HashAlg.hash_leaf(.Blake3, r.payload))
+    }
+    assert d == merkle.root_from_leaf_hashes(.Blake3, leaves)
+    assert !(d == merkle.HashAlg.empty_root(.Blake3))
+
+    // one agent: the whole-log root is exactly that agent's tree root
+    let single: OpLog = aud_single_agent_log()
+    let single_head: merkle.TreeHead = agent_head(single, 2u32)
+    assert single_head.tree_size == 5u64
+    assert log_head(single) == single_head.root
+
+    // equal ops in equal canonical order give the same root, whatever the insertion order
+    let copy: OpLog = aud_single_agent_log()
+    assert log_head(copy) == log_head(single)
+    let rebuilt: OpLog = OpLog.new()
+    aud_append(mut rebuilt, 7u32, 1u64)
+    for i in 1..=3u64 { aud_append(mut rebuilt, 2u32, i) }
+    aud_append(mut rebuilt, 1u32, 3u64)
+    for i in 1..=2u64 { aud_append(mut rebuilt, 1u32, i) }
+    for i in 4..=5u64 { aud_append(mut rebuilt, 1u32, i) }
+    assert rebuilt == log
+    assert log_head(rebuilt) == d
+
+    // a changed payload changes the root
+    let changed_ops: Vec<OpRecord> = []
+    for r in log.ops {
+        if r.id == fibrine.core.OpId.new(1u32, 1u64, 1u64) {
+            changed_ops.push(OpRecord { id: r.id, payload: aud_bytes("op-1-1!") })
+        } else {
+            changed_ops.push(OpRecord { id: r.id, payload: r.payload.clone() })
+        }
+    }
+    let changed: OpLog = OpLog { ops: changed_ops }
+    assert !(log_head(changed) == d)
+
+    // dropping the last op changes the root
+    let fewer_ops: Vec<OpRecord> = []
+    for i in 0..8u64 {
+        fewer_ops.push(OpRecord { id: log.ops[i].id, payload: log.ops[i].payload.clone() })
+    }
+    let fewer: OpLog = OpLog { ops: fewer_ops }
+    assert !(log_head(fewer) == d)
+}
+
+test "audit: truncated, mutated and forged proof bytes are rejected without trapping" {
+    let log: OpLog = aud_small_log()
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 3u64, 3u64)
+    let head: merkle.TreeHead = agent_head(log, 1u32)
+    let p: merkle.Proof = aud_expect(log, id)
+    let payload: Vec<u8> = aud_bytes("op-1-3")
+    let idx: u64 = 2u64
+    assert aud_index(log, id) == idx
+    assert p.siblings.len() > 0u64
+    assert p.siblings.len() == 3u64
+    assert verify_op_inclusion(head, p, idx, payload)
+
+    let wire: Vec<u8> = aud_encode(p)
+    assert wire.len() == 20u64 + 3u64 * 32u64
+    let decoded: Option<merkle.Proof> = aud_try_decode(wire)
+    match decoded {
+        Option.Some(q) => assert verify_op_inclusion(head, q, idx, payload),
+        Option.None => assert false,
+    }
+
+    // every strict prefix is undecodable, or (should it decode) fails verification
+    for k in 0..wire.len() {
+        match aud_try_decode(aud_prefix(wire, k)) {
+            Option.Some(q) => assert !verify_op_inclusion(head, q, idx, payload),
+            Option.None => { },
+        }
+    }
+    // a trailing byte is rejected by the strict decoder
+    assert (aud_try_decode(aud_extended(wire, 0u8))) is Option.None
+    assert (aud_try_decode(aud_extended(wire, 0x01u8))) is Option.None
+
+    // every single-byte mutation is either undecodable or fails verification
+    let decodable_mutations: u64 = 0u64
+    for i in 0..wire.len() {
+        match aud_try_decode(aud_mutated_at(wire, i)) {
+            Option.Some(q) => {
+                assert !verify_op_inclusion(head, q, idx, payload)
+                assert !verify_op_inclusion(head, q, q.leaf_index, payload) || !(q.leaf_index == idx)
+                decodable_mutations += 1u64
+            },
+            Option.None => { },
+        }
+    }
+    // header mutations (version, alg, index, size, count) are caught by the decoder; sibling
+    // mutations decode but fail verification — so some mutations do decode.
+    assert decodable_mutations > 0u64
+
+    // a proof for another leaf, or from another agent's tree, never verifies here
+    let p_first: merkle.Proof = aud_expect(log, fibrine.core.OpId.new(1u32, 1u64, 1u64))
+    assert !verify_op_inclusion(head, p_first, idx, payload)
+    assert !verify_op_inclusion(head, p_first, idx, aud_bytes("op-1-1"))
+    let p_agent2: merkle.Proof = aud_expect(log, fibrine.core.OpId.new(2u32, 1u64, 1u64))
+    assert !verify_op_inclusion(head, p_agent2, 0u64, aud_bytes("op-2-1"))
+
+    // forged proof: a different tree size or algorithm does not verify
+    let forged_size: merkle.Proof = merkle.Proof.new(.Blake3, p.leaf_index, p.tree_size + 1u64, p.siblings.clone())
+    assert !verify_op_inclusion(head, forged_size, idx, payload)
+    let forged_alg: merkle.Proof = merkle.Proof.new(.Sha256, p.leaf_index, p.tree_size, p.siblings.clone())
+    assert !verify_op_inclusion(head, forged_alg, idx, payload)
+
+    // forged proof: one sibling replaced by another leaf's hash
+    let swapped_sibs: Vec<merkle.Digest> = []
+    for i in 0..p.siblings.len() {
+        if i == 0u64 {
+            swapped_sibs.push(merkle.HashAlg.hash_leaf(.Blake3, aud_bytes("forged")))
+        } else {
+            swapped_sibs.push(p.siblings[i])
+        }
+    }
+    let forged_sib: merkle.Proof = merkle.Proof.new(.Blake3, p.leaf_index, p.tree_size, swapped_sibs)
+    assert !verify_op_inclusion(head, forged_sib, idx, payload)
+
+    // forged proof: a sibling removed or a sibling appended (canonical length is pinned)
+    let short_sibs: Vec<merkle.Digest> = []
+    for i in 1..p.siblings.len() { short_sibs.push(p.siblings[i]) }
+    let forged_short: merkle.Proof = merkle.Proof.new(.Blake3, p.leaf_index, p.tree_size, short_sibs)
+    assert !verify_op_inclusion(head, forged_short, idx, payload)
+    let long_sibs: Vec<merkle.Digest> = p.siblings.clone()
+    long_sibs.push(p.siblings[0])
+    let forged_long: merkle.Proof = merkle.Proof.new(.Blake3, p.leaf_index, p.tree_size, long_sibs)
+    assert !verify_op_inclusion(head, forged_long, idx, payload)
+
+    // forged proof: empty tree, zero-size head or zero index claims
+    let forged_empty: merkle.Proof = merkle.Proof.new(.Blake3, 0u64, 0u64, [])
+    let empty_head: merkle.TreeHead = agent_head(OpLog.new(), 1u32)
+    assert !verify_op_inclusion(empty_head, forged_empty, 0u64, payload)
+    assert !verify_op_inclusion(head, forged_empty, 0u64, payload)
+}

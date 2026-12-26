@@ -16,6 +16,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | Sync: a peer receives exactly the operations it lacks (Merkle range reconciliation) | `fibrine.sync` tests + `fibrine.verify.reconcile` | tested |
 | Sync: dropped, duplicated and reordered messages still converge | `fibrine.sync` test `dropped, duplicated and reordered deliveries still converge` | tested |
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
+| Audit: an operation's Merkle inclusion proof verifies against its agent head; tampered payload/index/proof rejected | `fibrine.sync/audit_tests.blood` (7 tests) | tested |
+| Fuzz campaign: 34 seeded suites, 114 000 cases, 0 failures | `docs/fuzzing.md` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |
 | Browser WASM demo: self-contained `fibrine.wasm/demo.html` runs `fibrine_demo_run()` (0 = converged) | headless Chrome + Node | tested |

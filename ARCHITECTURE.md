@@ -111,6 +111,9 @@ RGA remains the simpler reference; `Fugue` is the default choice for editing.
   whose leaves are `hash_leaf(payload)`.
 - `reconcile(local, remote)` — compares per-agent roots and bisects differing ranges: only
   mismatching ranges cross the wire, `O(log n · differing ranges)` instead of `O(n)`.
+- `audit.blood` — `op_inclusion_proof(log, id)` returns the `pkg/merkle` inclusion proof for the
+  operation's leaf; `verify_op_inclusion(head, proof, index, payload)` checks it; `agent_head` and
+  `log_head` name the per-agent tree head and a single content root over the whole log.
 - `pull` / `absorb` / `sync_round` — the protocol. `absorb` is idempotent and `pull` recomputes the
   plan from scratch, so drops, duplicates and reordering are harmless.
 

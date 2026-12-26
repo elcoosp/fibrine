@@ -1,0 +1,82 @@
+/// fibrine.sync — auditable inclusion proofs over the operation log, reusing `pkg/merkle`.
+///
+/// An [[OpLog]] is canonically sorted by `(agent, seq)`. Each agent's operations form a
+/// domain-separated BLAKE3 Merkle tree whose leaf `i` is `hash_leaf(payload)` of the agent's
+/// `i`-th operation — the same leaf sequence [[MerkleIndex]] builds — so an inclusion proof
+/// produced here verifies against that agent's [[agent_head]] (or the root of the matching
+/// [[MerkleIndex]] tree). [[log_head]] is one content root over the whole log in canonical
+/// order. No Merkle logic is reimplemented: leaves, roots, proofs and verification all come
+/// from `pkg/merkle`.
+namespace fibrine.sync
+
+/// Inclusion proof for the operation `id` of `log`: the agent's leaf sequence in log order is
+/// `[hash_leaf(payload)]`, and the returned [[merkle.Proof]] binds `id`'s leaf to that agent's
+/// tree. Returns `Option.None` when `log` holds no operation with exactly that id (agent, time
+/// and seq all match). Fails only on a `merkle` structural error, which cannot occur for an
+/// index inside the tree.
+pub fn op_inclusion_proof(log: OpLog, id: fibrine.core.OpId) -> Option<merkle.Proof> fails { merkle.Error } {
+    let ops: Vec<OpRecord> = OpLog.agent_ops(log, id.agent)
+    let leaves: Vec<merkle.Digest> = Vec.with_capacity(ops.len())
+    let leaf_index: Option<u64> = Option.None
+    for i in 0..ops.len() {
+        leaves.push(merkle.HashAlg.hash_leaf(.Blake3, ops[i].payload))
+        if ops[i].id == id { leaf_index = Option.Some(i) }
+    }
+    match leaf_index {
+        Option.None => Option.None,
+        Option.Some(at) => {
+            let tree: merkle.Tree = merkle.Tree.from_leaf_hashes(.Blake3, leaves)
+            let proof: merkle.Proof = tree.proof(at)?
+            Option.Some(proof)
+        },
+    }
+}
+
+/// Verifies that `payload` is the leaf at `leaf_index` in the tree committed by `log_head`,
+/// using the strict `merkle.Proof.verify_at` (alg, tree_size, index pin, canonical depth and
+/// root equality). Returns `false` on any error — a malformed, truncated or forged proof is
+/// rejected, never trapped.
+pub fn verify_op_inclusion(log_head: merkle.TreeHead, proof: merkle.Proof, leaf_index: u64, payload: [u8]) -> bool {
+    try {
+        proof.verify_at(log_head, leaf_index, payload)?
+        true
+    } catch {
+        merkle.Error.EmptyTree => false,
+        merkle.Error.IndexOutOfRange { .. } => false,
+        merkle.Error.InvalidProofLength { .. } => false,
+        merkle.Error.AlgorithmMismatch { .. } => false,
+        merkle.Error.TreeSizeMismatch { .. } => false,
+        merkle.Error.LeafIndexMismatch { .. } => false,
+        merkle.Error.RootMismatch => false,
+        merkle.Error.InvalidDigestLength { .. } => false,
+        merkle.Error.InvalidHex { .. } => false,
+        merkle.Error.MalformedEncoding { .. } => false,
+    }
+}
+
+/// The committed [[merkle.TreeHead]] of `agent`'s tree: one leaf per operation of `agent` in
+/// log order, each `hash_leaf(payload)`. An agent with no operations has the empty tree
+/// (`tree_size == 0`, root = the BLAKE3 empty root).
+pub fn agent_head(log: OpLog, agent: u32) -> merkle.TreeHead {
+    let ops: Vec<OpRecord> = OpLog.agent_ops(log, agent)
+    let leaves: Vec<merkle.Digest> = Vec.with_capacity(ops.len())
+    for r in ops {
+        leaves.push(merkle.HashAlg.hash_leaf(.Blake3, r.payload))
+    }
+    let tree: merkle.Tree = merkle.Tree.from_leaf_hashes(.Blake3, leaves)
+    tree.head()
+}
+
+/// A single content root over every operation of `log` in canonical log order (`(agent, seq)`).
+///
+/// One leaf per operation, `hash_leaf(payload)` under BLAKE3 with the same `pkg/merkle` domain
+/// separation as [[MerkleIndex]], folded by `merkle.root_from_leaf_hashes`. The empty log hashes
+/// to the BLAKE3 empty root. Two logs with the same operations in the same order (and only
+/// those) have the same digest; any change of payload, count or order changes it.
+pub fn log_head(log: OpLog) -> merkle.Digest {
+    let leaves: Vec<merkle.Digest> = Vec.with_capacity(log.ops.len())
+    for r in log.ops {
+        leaves.push(merkle.HashAlg.hash_leaf(.Blake3, r.payload))
+    }
+    merkle.root_from_leaf_hashes(.Blake3, leaves)
+}

@@ -1,0 +1,137 @@
+# Quickstart: `examples/collab-doc`
+
+`collab-doc` is a deterministic, full-stack walk through fibrine. Three replicas build one
+collaborative document, exchange operations through the Merkle sync protocol, merge state, undo a
+local edit, and converge — then print the result and exit `0` only if every replica agrees.
+
+It touches nearly every layer of the library:
+
+| Layer | Used for |
+|---|---|
+| `fibrine.core` | `OpId`, `Stamp`, Lamport clocks |
+| `fibrine.text` | `TextReplica` / `Rga` for the document body, `FugueReplica` for notes |
+| `fibrine.doc` | `DocMap` with LWW scalars, a recursive nested map, and the RGA body |
+| `fibrine.sync` | `OpLog`, `log_ops`, `sync_round`, `logs_equal`, `replay` |
+| `fibrine.undo` | `UndoStack` local-aware undo of a local edit |
+| `fibrine.persist` | `save_log` / `load_log` round-trip (test, in-memory `SimDisk` + `SimFs`) |
+| `fibrine.store` | canonical `encode_log` / `log_digest` content address (test) |
+
+## Run it
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+blood run collab_doc.main        # prints the converged document, exits 0
+blood test collab_doc            # or: blood test examples/collab-doc
+```
+
+`blood run collab_doc.main` prints:
+
+```text
+collab-doc: converged
+title: Fibrine field notes (reviewed)
+meta.revision: 2
+body: steady note: Fibrine holds
+notes: gammabetaalpha
+```
+
+The tests are in `examples/collab-doc/collab_doc.blood`:
+
+1. **three replicas converge after concurrent edits and undo** — every replica holds the same
+   `DocMap`, the same notes text, and the same op log; the LWW title is the newer write and the
+   nested `meta.revision` is `2`.
+2. **the converged body text and notes are what the scenario expects** — the body is
+   `steady note: Fibrine holds` and the concurrent Fugue notes concatenate to `gammabetaalpha`.
+3. **undo is local-aware and keeps a remote edit** — undoing agent 1's insert removes only agent
+   1's characters and leaves agent 2's concurrent characters visible.
+4. **the synced op log round-trips through fibrine.persist** — saved through `fibrine.persist` on
+   `std.sim.SimDisk`/`std.sys.SimFs`, loaded back byte-identically (`encode_log`, `log_digest`),
+   and replayed into a fresh `FugueReplica` to reproduce the same notes.
+
+## The five-line snippet
+
+The smallest possible convergence check, from the README:
+
+```blood
+let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "hello")
+fibrine.text.TextReplica.apply(mut b, ops)
+assert fibrine.text.TextReplica.text(a) == fibrine.text.TextReplica.text(b)
+```
+
+## What each step does
+
+### 1. A replica bundles the full stack
+
+`Replica` holds the document (`doc: DocMap`), a local RGA editor (`body: TextReplica`), a Fugue
+notes replica (`notes: FugueReplica`), an undo stack (`undo: UndoStack`), an op log (`log:
+OpLog`), and a document clock for write stamps.
+
+### 2. Agent 1 authors the baseline
+
+`set_title` writes the `title` scalar, `put_revision` writes a nested `meta` map containing the
+integer `revision`, and `TextReplica.insert` types `"Fibrine "` into the body; `put_body` stores
+the RGA under the `body` key. Agents 2 and 3 adopt the baseline `DocMap` and RGA state with
+`adopt`, which also advances their document clock so later writes carry newer stamps.
+
+### 3. Three concurrent edits
+
+Without seeing each other:
+
+- Agent 1 appends `"holds"` to the body.
+- Agent 2 prepends `"note: "` to the body and writes a newer `title`.
+- Agent 3 appends `"steady "` to the body and writes `meta.revision = 2` in the nested map.
+
+### 4. A local edit undone before exchange
+
+Agent 1 inserts `"TEMP "` at the start of the body, records the batch with
+`UndoStack.record_rga_insert`, and calls `UndoStack.undo`. Undo tombstones the inserted ids
+locally, so the text returns to its previous value while remote characters are never touched.
+
+### 5. Notes through the Merkle sync protocol
+
+Each agent types one token into its `FugueReplica` (`alpha`, `beta`, `gamma`) and records the
+encoded operations in its `OpLog` with `fibrine.sync.log_ops`. Three `sync_round` calls (1↔2, 2↔3,
+1↔2) reconcile the logs through Merkle range comparison until `logs_equal` holds on all three.
+`fibrine.sync.replay` then applies the converged log to each notes replica; Fugue keeps each
+concurrent block contiguous, giving `gammabetaalpha`.
+
+### 6. State merge of the document
+
+`merge_docs` folds the three `DocMap`s with `DocMap.merge`, which is commutative, idempotent and
+associative: scalar entries go to the greater stamp, nested maps merge recursively, and the RGA
+bodies union into the same character sequence on every replica. `install_doc` installs the merged
+map and aligns each local `TextReplica` with the merged body.
+
+### 7. Report and exit code
+
+`replicas_agree` checks that all replicas have equal documents, notes text and op logs. `main`
+prints the title, nested revision, body and notes through `std.sys.Stdio`, and returns `0` only
+when `replicas_agree` holds.
+
+## Package map
+
+| Package | Role |
+|---|---|
+| `fibrine.core` | LWW/MV registers, add-wins OR-Set, PN-counter, LWW-map, `Lamport`, `OpId`, `Stamp` |
+| `fibrine.text` | RGA (`Rga`, `TextReplica`) and Fugue (`Fugue`, `FugueReplica`) collaborative sequences |
+| `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) on RGA |
+| `fibrine.doc` | `DocMap`: LWW scalars, recursive nested maps, collaborative text |
+| `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, reconciliation, `pull`/`absorb`/`sync_round`, wire codecs |
+| `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
+| `fibrine.store` | columnar op-log encoding, BLAKE3 content address |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (capability `.Fs`) |
+| `fibrine.verify` | convergence models and in-language proofs (`pkg/verify`) |
+| `fibrine.obs` | deterministic merge workload and bench |
+| `fibrine.wasm` | wasm32 demo |
+| `examples/quickstart` | the five-line example |
+| `examples/collab-doc` | this full-stack example |
+
+## Files
+
+| File | Contents |
+|---|---|
+| `examples/collab-doc/package.blood` | package definition (`collab-doc`, deps on `core`, `text`, `doc`, `sync`, `undo`, `persist`, `store`) |
+| `examples/collab-doc/collab_doc.blood` | the scenario, `main`, and four tests |
+| `docs/quickstart.md` | this walkthrough |

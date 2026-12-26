@@ -31,6 +31,7 @@ root cause is fixed and the proof re-runs.
 | G4 Merkle sync converges | W4 | green | `fibrine.sync` tests |
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
+| G4 Merkle inclusion proofs (audit) | W4 | green | `fibrine.sync/audit.blood`: `op_inclusion_proof` / `verify_op_inclusion` / `agent_head` / `log_head`, 7 tests |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G5 undo/redo invariants (round-trip, canonical tombstone cleanup) | W5 | green | `fibrine.verify`: seeded `undo invariants` tests (128 trials, RGA + Fugue) + stale-tombstone negative control |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
@@ -44,6 +45,9 @@ root cause is fixed and the proof re-runs.
 | G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 477 923 000 ns ≤ 2 s, random 587 311 375 ns ≤ 2 s |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
 | G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo, richtext, wire) | W7 | green | seeded suites in every package; hostile wire inputs; `blood test --seeds 0:200` green |
+| G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures |
+| G8 full-stack example | W8 | green | `examples/collab-doc`: doc + text + sync + undo + persist, `blood run collab_doc.main` → converged, exit 0 |
+| G8 CI: check/lint/test + seeded (0:200) + wasm jobs | W8 | green | `.github/workflows/ci.yml` (validated) |
 
 - 2026-12-26 — wave 3: `fibrine.persist` (kv), `DocMap` convergence proof (2889 states) + 3 mutation variants, browser WASM demo page, round-2 fuzz (richtext, doc, hostile wire, undo stress).
 
@@ -69,6 +73,8 @@ root cause is fixed and the proof re-runs.
    deduplicated (caught by the `undo invariants` stale-tombstone control).
 
 - 2026-12-26 — Lead-architect plan (agents 1-4): wire codecs hardened (`wire.blood`, `fugue_wire.blood`, `WireError`), Fugue undo parity + tombstone-safe restore, `OrSet.merge` O(N log N), `OpLog.append/merge` binary search + two-pointer merge, `Rga.integrate` append fast path, OrSet/Fugue differential oracles (128 seeds), bench 31 823 → 136k-492k ops/s, checksum 3200 unchanged.
+
+- 2026-12-26 — wave 4: Merkle inclusion proofs (`fibrine.sync/audit.blood`), full-stack `examples/collab-doc` + `docs/quickstart.md`, long fuzz campaign (`docs/fuzzing.md`, 114 000 cases), CI seeded + wasm jobs, `docs/performance.md`.
 
 ## Handoff log
 
