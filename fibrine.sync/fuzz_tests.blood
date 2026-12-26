@@ -202,3 +202,244 @@ test "sync fuzz regression: sparse logs reconcile the exact difference" {
     assert back.len() == 1u64
     assert back[0].id.seq == 2u64
 }
+
+// ---------------------------------------------------------------------------------------------
+// Adversarial wire decoding: prefixes, trailing bytes, mutations, canonical round-trips.
+// ---------------------------------------------------------------------------------------------
+
+/// Decode status tag for a `SyncMessage` frame.
+priv fn fzw_status(bytes: [u8]) -> str {
+    try {
+        let _m: SyncMessage = decode_sync_message(bytes)?
+        "ok"
+    } catch {
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+    }
+}
+
+/// Decode status tag for a Fugue operation frame.
+priv fn fzf_status(bytes: [u8]) -> str {
+    try {
+        let _op: fibrine.text.FugueOp = decode_fugue_op(bytes)?
+        "ok"
+    } catch {
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+    }
+}
+
+/// A random valid sync message.
+priv fn fzw_random_message(salt: u64) -> SyncMessage {
+    let st: Vec<u64> = [fz_next(salt + 17u64)]
+    st[0] = fz_next(st[0])
+    let nclocks: u64 = st[0] % 5u64
+    let clocks: Vec<AgentClock> = []
+    for i in 0..nclocks {
+        st[0] = fz_next(st[0])
+        let agent: u32 = (i + 1u64 + (st[0] % 3u64)).to_u32()
+        st[0] = fz_next(st[0])
+        clocks.push(AgentClock { agent: agent, seq: st[0] })
+    }
+    st[0] = fz_next(st[0])
+    let nops: u64 = st[0] % 8u64
+    let ops: Vec<OpRecord> = []
+    for _i in 0..nops {
+        st[0] = fz_next(st[0])
+        let agent: u32 = (1u64 + (st[0] % 4u64)).to_u32()
+        st[0] = fz_next(st[0])
+        let time: u64 = st[0]
+        st[0] = fz_next(st[0])
+        let seq: u64 = st[0]
+        st[0] = fz_next(st[0])
+        let plen: u64 = st[0] % 12u64
+        let payload: Vec<u8> = []
+        for _j in 0..plen {
+            st[0] = fz_next(st[0])
+            payload.push((st[0] % 256u64).to_u8())
+        }
+        ops.push(OpRecord { id: fibrine.core.OpId.new(agent, time, seq), payload: payload })
+    }
+    SyncMessage { from_state: StateVector { clocks: clocks }, ops: ops }
+}
+
+/// A random valid Fugue operation covering both variants and every anchor combination.
+priv fn fzf_random_op(salt: u64, which: u64) -> fibrine.text.FugueOp {
+    let st: Vec<u64> = [fz_next(salt + 29u64)]
+    st[0] = fz_next(st[0])
+    let agent: u32 = (1u64 + (st[0] % 5u64)).to_u32()
+    st[0] = fz_next(st[0])
+    let time: u64 = st[0]
+    st[0] = fz_next(st[0])
+    let seq: u64 = st[0]
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, time, seq)
+    if which % 4u64 == 3u64 {
+        fibrine.text.FugueOp.Delete { target: id }
+    } else {
+        st[0] = fz_next(st[0])
+        let left: Option<fibrine.core.OpId> = if st[0] % 2u64 == 0u64 {
+            Option.Some(fibrine.core.OpId.new(agent, time, seq + 1u64))
+        } else {
+            Option.None
+        }
+        st[0] = fz_next(st[0])
+        let right: Option<fibrine.core.OpId> = if st[0] % 2u64 == 0u64 {
+            Option.Some(fibrine.core.OpId.new(agent, time, seq + 2u64))
+        } else {
+            Option.None
+        }
+        st[0] = fz_next(st[0])
+        let ch: u32 = (st[0] % 1114112u64).to_u32()
+        fibrine.text.FugueOp.Insert { id: id, left: left, right: right, ch: ch }
+    }
+}
+
+/// A buffer built by dropping byte `idx` from `bytes`.
+priv fn fzw_without(bytes: [u8], idx: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i != idx { out.push(bytes[i]) }
+    }
+    out
+}
+
+/// A buffer built by inserting `byte` before position `idx` (or appending when `idx == len`).
+priv fn fzw_insert_at(bytes: [u8], idx: u64, byte: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i == idx { out.push(byte) }
+        out.push(bytes[i])
+    }
+    if idx >= bytes.len() { out.push(byte) }
+    out
+}
+
+test "wire fuzz: random valid sync messages round-trip canonically" (seed: u64) {
+    for k in 0..10u64 {
+        let msg: SyncMessage = fzw_random_message(seed * 37u64 + k + 1u64)
+        let bytes: Vec<u8> = encode_sync_message(msg)
+        let back: SyncMessage = decode_sync_message(bytes)?
+        assert back == msg
+        assert encode_sync_message(back) == bytes
+    }
+}
+
+test "wire fuzz: every strict prefix of a valid sync message fails Truncated" (seed: u64) {
+    for k in 0..8u64 {
+        let msg: SyncMessage = fzw_random_message(seed * 41u64 + k + 1u64)
+        let bytes: Vec<u8> = encode_sync_message(msg)
+        for cut in 0..bytes.len() {
+            let prefix: Vec<u8> = []
+            for i in 0..cut { prefix.push(bytes[i]) }
+            assert fzw_status(prefix) == "truncated"
+        }
+        let trailing: Vec<u8> = bytes.clone()
+        trailing.push(0u8)
+        assert fzw_status(trailing) == "trailing"
+        let _accepted: SyncMessage = decode_sync_message(bytes)?
+    }
+}
+
+test "wire fuzz: mutated sync frames fail cleanly or re-encode canonically" (seed: u64) {
+    let st: Vec<u64> = [fz_next(seed + 71u64)]
+    for k in 0..8u64 {
+        let msg: SyncMessage = fzw_random_message(seed * 43u64 + k + 1u64)
+        let bytes: Vec<u8> = encode_sync_message(msg)
+        for _round in 0..40u64 {
+            st[0] = fz_next(st[0])
+            let kind: u64 = st[0] % 3u64
+            let mutated: Vec<u8> = []
+            if kind == 0u64 {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % bytes.len()
+                st[0] = fz_next(st[0])
+                let mask: u8 = if st[0] % 2u64 == 0u64 { 1u8 } else { 128u8 }
+                for i in 0..bytes.len() {
+                    mutated.push(if i == idx { bytes[i] ^ mask } else { bytes[i] })
+                }
+            } else if kind == 1u64 {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % (bytes.len() + 1u64)
+                st[0] = fz_next(st[0])
+                let byte: u8 = (st[0] % 256u64).to_u8()
+                let ins: Vec<u8> = fzw_insert_at(bytes, idx, byte)
+                for x in ins { mutated.push(x) }
+            } else {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % bytes.len()
+                let del: Vec<u8> = fzw_without(bytes, idx)
+                for x in del { mutated.push(x) }
+            }
+            let status: str = fzw_status(mutated)
+            if status == "ok" {
+                let back: SyncMessage = decode_sync_message(mutated)?
+                assert encode_sync_message(back) == mutated
+            } else {
+                assert status == "truncated" || status == "trailing" || status == "tag" || status == "op"
+            }
+        }
+    }
+}
+
+test "wire fuzz: Fugue op frames round-trip, truncate and reject trailing bytes" (seed: u64) {
+    for k in 0..24u64 {
+        let op: fibrine.text.FugueOp = fzf_random_op(seed * 53u64 + k + 1u64, k)
+        let bytes: Vec<u8> = encode_fugue_op(op)
+        let back: fibrine.text.FugueOp = decode_fugue_op(bytes)?
+        assert back == op
+        assert encode_fugue_op(back) == bytes
+        for cut in 0..bytes.len() {
+            let prefix: Vec<u8> = []
+            for i in 0..cut { prefix.push(bytes[i]) }
+            assert fzf_status(prefix) == "truncated"
+        }
+        let trailing: Vec<u8> = bytes.clone()
+        trailing.push(0u8)
+        assert fzf_status(trailing) == "trailing"
+    }
+}
+
+test "wire fuzz: mutated Fugue op frames fail cleanly or re-encode canonically" (seed: u64) {
+    let st: Vec<u64> = [fz_next(seed + 97u64)]
+    for k in 0..16u64 {
+        let op: fibrine.text.FugueOp = fzf_random_op(seed * 59u64 + k + 1u64, k)
+        let bytes: Vec<u8> = encode_fugue_op(op)
+        for _round in 0..40u64 {
+            st[0] = fz_next(st[0])
+            let kind: u64 = st[0] % 3u64
+            let mutated: Vec<u8> = []
+            if kind == 0u64 {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % bytes.len()
+                st[0] = fz_next(st[0])
+                let mask: u8 = if st[0] % 2u64 == 0u64 { 1u8 } else { 128u8 }
+                for i in 0..bytes.len() {
+                    mutated.push(if i == idx { bytes[i] ^ mask } else { bytes[i] })
+                }
+            } else if kind == 1u64 {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % (bytes.len() + 1u64)
+                st[0] = fz_next(st[0])
+                let byte: u8 = (st[0] % 256u64).to_u8()
+                let ins: Vec<u8> = fzw_insert_at(bytes, idx, byte)
+                for x in ins { mutated.push(x) }
+            } else {
+                st[0] = fz_next(st[0])
+                let idx: u64 = st[0] % bytes.len()
+                let del: Vec<u8> = fzw_without(bytes, idx)
+                for x in del { mutated.push(x) }
+            }
+            let status: str = fzf_status(mutated)
+            if status == "ok" {
+                let back: fibrine.text.FugueOp = decode_fugue_op(mutated)?
+                assert encode_fugue_op(back) == mutated
+            } else {
+                assert status == "truncated" || status == "trailing" || status == "tag" || status == "op"
+            }
+        }
+    }
+}

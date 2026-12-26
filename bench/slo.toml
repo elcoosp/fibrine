@@ -3,12 +3,12 @@
 metric = "orset.merge ops/s (release)"
 floor = 1000
 target = 30000
-measured = 31823
+measured = 492307
 
 [merge_debug]
 metric = "orset.merge ops/s (debug-vm)"
 floor = 100
-measured = 1915
+measured = 13050
 
 [proofs]
 metric = "six convergence models, wall seconds"
@@ -18,14 +18,24 @@ measured = 24
 [fugue_append_1000]
 metric = "FugueReplica.insert append to 1000 visible chars, ns (test-native)"
 ceiling = 500000000
-measured = 41745750
+measured = 55359250
 
 [fugue_prepend_1000]
 metric = "FugueReplica.insert prepend to 1000 visible chars, ns (test-native)"
 ceiling = 2000000000
-measured = 477923000
+measured = 39330875
 
 [fugue_random_1000]
 metric = "FugueReplica.insert 1000 seeded random-position edits, ns (test-native)"
 ceiling = 2000000000
-measured = 587311375
+measured = 355290500
+
+[rga_append_1000]
+metric = "TextReplica.insert append to 1000 visible chars, ns (test-native)"
+ceiling = 500000000
+measured = 43972708
+
+[rga_prepend_1000]
+metric = "TextReplica.insert prepend to 1000 visible chars, ns (test-native)"
+ceiling = 500000000
+measured = 33500416

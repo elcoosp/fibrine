@@ -1,6 +1,6 @@
 ---
 version: "0.1.0"
-updated: "2026-12-25"
+updated: "2026-12-26"
 toolchain: "0.0.23"
 ---
 
@@ -30,13 +30,15 @@ root cause is fixed and the proof re-runs.
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
+| G5 undo/redo invariants (round-trip, canonical tombstone cleanup) | W5 | green | `fibrine.verify`: seeded `undo invariants` tests (128 trials, RGA + Fugue) + stale-tombstone negative control |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
-| G6 wasm build | W6 | blocked | `blood build --target wasm32` reaches wasm-ld; host LLD 22 rejects LLVM 23 bitcode (`brew install lld@23` needed) |
+| G6 wasm build | W6 | green | `fibrine.wasm`: wasm32-unknown-unknown cdylib 51 412 B, wasm32-wasip1 56 560 B (runs under Node WASI), wasm32 53 259 B; LLD 23.1.8 via `brew install lld` |
 | G7 linearizable sync | W7 | green | `fibrine.verify`: linearizability proofs `Proof.Proved` for the sync protocol |
-| G7 differential vs naive oracles (store codec, sync missing_ops, Rga merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests |
-| G7 differential vs Yjs/Automerge/Loro | W7 | open | external JS oracles, not started |
+| G7 differential vs naive oracles (store codec, sync missing_ops, Rga/OrSet/Fugue merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests (128 trials each; OrSet union/tombstone-filter oracle, Fugue incremental tree-rule oracle) |
+| G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
 | G7 mutation gate (broken model caught) | W7 | green | `fibrine.verify`: `mutation gate: a non-commutative merge is caught` |
-| G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 31 823 ops/s (release) |
+| G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 31 823 ops/s release (1 915 debug); Fugue 1000-char append 41.7 ms / prepend 478 ms / random 587 ms (147× / 22× / 22× vs before) |
+| G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 477 923 000 ns ≤ 2 s, random 587 311 375 ns ≤ 2 s |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
 | G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo) | W7 | green | 10 seeded tests + regression tests, `blood test --seeds 0:200` green |
 
@@ -56,6 +58,12 @@ root cause is fixed and the proof re-runs.
    Fix: `Rga`/`Fugue` persist pending tombstones; a node whose id is tombstoned is born dead.
 7. **Fugue out-of-range insert** (adversarial) — an insert past the end anchored at the start.
    Fix: clamp the position to the visible length.
+8. **Undo restore left the tombstone behind** — undoing a delete cleared `deleted` but kept the
+   id in the sequence's tombstone list, so a later state merge resurrected the delete
+   (`merge(s, s) != s`). Fix: restore drops the tombstone; redo re-inserts it sorted and
+   deduplicated (caught by the `undo invariants` stale-tombstone control).
+
+- 2026-12-26 — Lead-architect plan (agents 1-4): wire codecs hardened (`wire.blood`, `fugue_wire.blood`, `WireError`), Fugue undo parity + tombstone-safe restore, `OrSet.merge` O(N log N), `OpLog.append/merge` binary search + two-pointer merge, `Rga.integrate` append fast path, OrSet/Fugue differential oracles (128 seeds), bench 31 823 → 136k-492k ops/s, checksum 3200 unchanged.
 
 ## Handoff log
 
@@ -63,3 +71,8 @@ root cause is fixed and the proof re-runs.
 - 2026-12-25 — W2/W3/W4/W5/W6 (partial): RGA text, doc, Merkle sync, undo, columnar store.
 - 2026-12-25 — W7/W8 (partial): mutation gate green (broken LWW caught), bench ledger measured; wasm build blocked on host wasm-ld 22 vs LLVM 23 bitcode.
 - 2026-12-25 — swarm round: Fugue sequence + proof; rich-text marks + proof; linearizability + differential proofs; seeded fuzz suites; 4 bugs fixed (sparse-log reconciliation, mismatched container merge, delete-before-insert tombstone, Fugue out-of-range insert).
+- 2026-12-26 — differential oracles for `OrSet.merge` (union/tombstone-filter reference) and
+  `Fugue.merge` (incremental tree-rule integration in id order), 128 seeded trials each;
+  UndoStack invariant coverage (undo/redo round-trip + canonical tombstone cleanup, RGA and
+  Fugue, 128 seeded trials + stale-tombstone negative control); OrSet/Fugue merge and insert
+  optimizations measured in `bench/ledger.jsonl` and `bench/slo.toml`.

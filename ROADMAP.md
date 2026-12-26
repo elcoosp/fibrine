@@ -109,9 +109,11 @@ waves:
 
 ### W6 — `fibrine.store` + wasm (4 j) — **partial**
 
-- Done: columnar SoA op-log encoding, canonical round-trip, BLAKE3 content address, strict decode.
-- Remaining: `pkg/kv` persistence driver, incremental load, `fibrine.wasm` browser collaborative
-  document (budget on wasm size).
+- Done: columnar SoA op-log encoding, canonical round-trip, BLAKE3 content address, strict decode;
+  `fibrine.wasm` wasm32 build (cdylib + wasip1) running the two-replica convergence demo.
+- Remaining: `pkg/kv` persistence driver (blocked on capability escalation: `kv` needs `.Fs` and
+  `fibrine.verify` depends on `fibrine.store` with `caps: []`; a separate `fibrine.persist`
+  package with `caps: [.Fs]` or a test-only dep is the clean fix).
 
 ### W7 — proofs, differential, chaos, bench (4 j) — **done** (external mines open)
 

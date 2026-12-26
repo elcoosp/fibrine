@@ -3,7 +3,10 @@
 ///   * `fibrine.store.encode_log` / `decode_log` versus a cell-by-cell encoder and decoder;
 ///   * `fibrine.sync.missing_ops` (Merkle range reconciliation) versus `OpLog.since` over the
 ///     remote state vector;
-///   * `fibrine.text.Rga.merge` (canonical rebuild) versus sequential integration in id order.
+///   * `fibrine.text.Rga.merge` (canonical rebuild) versus sequential integration in id order;
+///   * `fibrine.core.OrSet.merge` versus the union/tombstone-filter reference over random
+///     add/remove replica states;
+///   * `fibrine.text.Fugue.merge` versus incremental integration in id order using the tree rule.
 namespace fibrine.verify
 
 // ---------------------------------------------------------------------------------------------
@@ -422,5 +425,360 @@ test "differential: Rga.merge on deterministic small cases" {
     for pair in pairs {
         let (a, b) = pair
         assert fibrine.text.Rga.merge(a, b) == naive_rga_merge(a, b)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// (d) fibrine.core.OrSet.merge versus the union/tombstone-filter reference over random states
+// ---------------------------------------------------------------------------------------------
+
+@derive(Show)
+priv struct OrSetPair {
+    priv a: fibrine.core.OrSet<u8>,
+    priv b: fibrine.core.OrSet<u8>,
+}
+
+/// Draw two replicas from a shared ten-slot add universe (each slot a distinct dot tied to one
+/// element), then apply random `remove` sequences. Dots stay unique per element, as in reachable
+/// states; removals tombstone only the pairs the replica has observed.
+priv fn gen_orset_pair(mut t: std.Tape) -> OrSetPair {
+    let a: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    let b: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    for i: u64 in 0..10u64 {
+        let elem: u8 = t.pick(4u64).to_u8()
+        let dot: fibrine.core.Dot = fibrine.core.Dot.new(1u32 + (i % 2u64).to_u32(), i / 2u64 + 1u64)
+        if t.pick(2u64) == 0u64 { fibrine.core.OrSet.add(mut a, elem, dot) }
+        if t.pick(2u64) == 0u64 { fibrine.core.OrSet.add(mut b, elem, dot) }
+    }
+    let removes_a: u64 = t.pick(4u64)
+    for _k: u64 in 0..removes_a {
+        let elem: u8 = t.pick(4u64).to_u8()
+        fibrine.core.OrSet.remove(mut a, elem)
+    }
+    let removes_b: u64 = t.pick(4u64)
+    for _k: u64 in 0..removes_b {
+        let elem: u8 = t.pick(4u64).to_u8()
+        fibrine.core.OrSet.remove(mut b, elem)
+    }
+    let extra_a: u8 = t.pick(4u64).to_u8()
+    fibrine.core.OrSet.add(mut a, extra_a, fibrine.core.Dot.new(3u32, 1u64))
+    let extra_b: u8 = t.pick(4u64).to_u8()
+    fibrine.core.OrSet.add(mut b, extra_b, fibrine.core.Dot.new(4u32, 1u64))
+    OrSetPair { a: a, b: b }
+}
+
+priv fn naive_pair_has(pairs: [fibrine.core.OrPair<u8>], elem: u8, dot: fibrine.core.Dot) -> bool {
+    for p in pairs {
+        if p.dot == dot && p.elem == elem { return true }
+    }
+    false
+}
+
+priv fn naive_pair_push(mut pairs: Vec<fibrine.core.OrPair<u8>>, p: fibrine.core.OrPair<u8>) {
+    if !naive_pair_has(pairs, p.elem, p.dot) {
+        pairs.push(fibrine.core.OrPair { elem: p.elem, dot: p.dot })
+    }
+}
+
+/// Oracle: union the pairs of both replicas, drop every pair tombstoned in either, deduplicate,
+/// sort pairs by dot and tombstones by dot.
+priv fn naive_orset_merge(a: fibrine.core.OrSet<u8>, b: fibrine.core.OrSet<u8>) -> fibrine.core.OrSet<u8> {
+    let tombs: Vec<fibrine.core.OrPair<u8>> = []
+    for p in a.tombstones { naive_pair_push(mut tombs, p) }
+    for p in b.tombstones { naive_pair_push(mut tombs, p) }
+    let live: Vec<fibrine.core.OrPair<u8>> = []
+    for p in a.pairs {
+        if !naive_pair_has(tombs, p.elem, p.dot) { naive_pair_push(mut live, p) }
+    }
+    for p in b.pairs {
+        if !naive_pair_has(tombs, p.elem, p.dot) { naive_pair_push(mut live, p) }
+    }
+    tombs.sort_by { x, y => x.dot.cmp(y.dot) }
+    live.sort_by { x, y => x.dot.cmp(y.dot) }
+    fibrine.core.OrSet { pairs: live, tombstones: tombs }
+}
+
+priv fn fast_orset_merge(p: OrSetPair) -> fibrine.core.OrSet<u8> {
+    fibrine.core.OrSet.merge(p.a, p.b)
+}
+
+priv fn naive_orset_merge_pair(p: OrSetPair) -> fibrine.core.OrSet<u8> {
+    naive_orset_merge(p.a, p.b)
+}
+
+test "differential: OrSet.merge matches the union/tombstone-filter oracle" (seed: u64) {
+    verify.compare<OrSetPair, fibrine.core.OrSet<u8>>(
+        .{ name: "orset_merge", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> OrSetPair { gen_orset_pair(mut t) },
+        |p: OrSetPair| -> fibrine.core.OrSet<u8> { fast_orset_merge(p) },
+        |p: OrSetPair| -> fibrine.core.OrSet<u8> { naive_orset_merge_pair(p) },
+    )
+}
+
+test "differential: OrSet.merge is symmetric and matches the oracle on deterministic cases" {
+    let empty: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    let a1: fibrine.core.Dot = fibrine.core.Dot.new(1u32, 1u64)
+    let a2: fibrine.core.Dot = fibrine.core.Dot.new(1u32, 2u64)
+    let b1: fibrine.core.Dot = fibrine.core.Dot.new(2u32, 1u64)
+
+    let s_a: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    fibrine.core.OrSet.add(mut s_a, 1u8, a1)
+    fibrine.core.OrSet.add(mut s_a, 2u8, a2)
+
+    let s_b: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    fibrine.core.OrSet.add(mut s_b, 1u8, b1)
+
+    let s_removed: fibrine.core.OrSet<u8> = fibrine.core.OrSet.new()
+    fibrine.core.OrSet.add(mut s_removed, 1u8, a1)
+    fibrine.core.OrSet.add(mut s_removed, 1u8, b1)
+    fibrine.core.OrSet.remove(mut s_removed, 1u8)
+
+    let pairs: Vec<(fibrine.core.OrSet<u8>, fibrine.core.OrSet<u8>)> = [
+        (empty.clone(), empty.clone()),
+        (s_a.clone(), empty.clone()),
+        (empty.clone(), s_a.clone()),
+        (s_a.clone(), s_b.clone()),
+        (s_b.clone(), s_a.clone()),
+        (s_a.clone(), s_a.clone()),
+        (s_removed.clone(), s_a.clone()),
+        (s_a.clone(), s_removed.clone()),
+        (s_removed.clone(), s_removed.clone()),
+    ]
+    for pair in pairs {
+        let (x, y) = pair
+        let fast: fibrine.core.OrSet<u8> = fibrine.core.OrSet.merge(x, y)
+        assert fast == naive_orset_merge(x, y)
+        assert fast == fibrine.core.OrSet.merge(y, x)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// (e) fibrine.text.Fugue.merge versus incremental integration in id order (tree rule)
+// ---------------------------------------------------------------------------------------------
+
+@derive(Show)
+priv struct FuguePair {
+    priv a: fibrine.text.Fugue,
+    priv b: fibrine.text.Fugue,
+}
+
+priv fn fugue_node_id(i: u64) -> fibrine.core.OpId {
+    fibrine.core.OpId.new(1u32, i + 1u64, i + 1u64)
+}
+
+/// Draw a replica from an eight-node universe: each node is present independently, with left and
+/// right origins drawn from earlier ids (or none) and an independent tombstone flag.
+priv fn gen_fugue(mut t: std.Tape) -> fibrine.text.Fugue {
+    let chars: Vec<fibrine.text.FugueChar> = []
+    for i: u64 in 0..8u64 {
+        if t.pick(2u64) == 0u64 {
+            let left: Option<fibrine.core.OpId> = if i == 0u64 || t.pick(3u64) == 0u64 {
+                Option.None
+            } else {
+                Option.Some { value: fugue_node_id(t.uint_span(0u64, i - 1u64)) }
+            }
+            let right: Option<fibrine.core.OpId> = if i == 0u64 || t.pick(3u64) == 0u64 {
+                Option.None
+            } else {
+                Option.Some { value: fugue_node_id(t.uint_span(0u64, i - 1u64)) }
+            }
+            let deleted: bool = t.pick(3u64) == 0u64
+            chars.push(fibrine.text.FugueChar {
+                id: fugue_node_id(i),
+                left: left,
+                right: right,
+                ch: 97u32 + i.to_u32(),
+                deleted: deleted,
+            })
+        }
+    }
+    let tombstones: Vec<fibrine.core.OpId> = []
+    if t.pick(3u64) == 0u64 {
+        tombstones.push(fugue_node_id(t.pick(8u64)))
+    }
+    fibrine.text.Fugue { chars: chars, tombstones: tombstones }
+}
+
+priv fn gen_fugue_pair(mut t: std.Tape) -> FuguePair {
+    let a: fibrine.text.Fugue = gen_fugue(mut t)
+    let b: fibrine.text.Fugue = gen_fugue(mut t)
+    FuguePair { a: a, b: b }
+}
+
+priv fn naive_fugue_find(nodes: [fibrine.text.FugueChar], id: fibrine.core.OpId) -> Option<u64> {
+    for i in 0..nodes.len() {
+        if nodes[i].id == id { return Option.Some { value: i } }
+    }
+    Option.None
+}
+
+/// Insert `idx` into a sibling list kept in descending id order.
+priv fn naive_sib_insert(mut list: Vec<u64>, idx: u64, nodes: [fibrine.text.FugueChar]) {
+    let pos: u64 = list.len()
+    for k in 0..list.len() {
+        if nodes[idx].id > nodes[list[k]].id { pos = k; break }
+    }
+    list.push(idx)
+    let j: u64 = list.len() - 1u64
+    while j > pos {
+        list.swap(j, j - 1u64)
+        j -= 1u64
+    }
+}
+
+/// Direct recursive traversal: left children, node, right children (siblings by id descending).
+priv fn naive_fugue_walk(idx: u64, nodes: [fibrine.text.FugueChar], lefts: [Vec<u64>], rights: [Vec<u64>]) -> Vec<fibrine.text.FugueChar> {
+    let out: Vec<fibrine.text.FugueChar> = []
+    let lc: Vec<u64> = lefts[idx].clone()
+    for k in lc {
+        for c in naive_fugue_walk(k, nodes, lefts, rights) { out.push(c) }
+    }
+    out.push(nodes[idx])
+    let rc: Vec<u64> = rights[idx].clone()
+    for k in rc {
+        for c in naive_fugue_walk(k, nodes, lefts, rights) { out.push(c) }
+    }
+    out
+}
+
+/// Tree rule on a node set: a node with a known left origin is a right child of it; otherwise a
+/// node with a known right origin is a left child of it; otherwise a root. Traverse left
+/// children, node, right children; siblings by id descending.
+priv fn naive_fugue_order(nodes: Vec<fibrine.text.FugueChar>) -> Vec<fibrine.text.FugueChar> {
+    let n: u64 = nodes.len()
+    let roots: Vec<u64> = []
+    let lefts: Vec<Vec<u64>> = []
+    let rights: Vec<Vec<u64>> = []
+    for _i: u64 in 0..n {
+        lefts.push(Vec.new<u64>())
+        rights.push(Vec.new<u64>())
+    }
+    for i: u64 in 0..n {
+        let c: fibrine.text.FugueChar = nodes[i]
+        let placed: bool = false
+        match c.left {
+            Option.Some { value: l } => match naive_fugue_find(nodes, l) {
+                Option.Some { value: pi } => {
+                    let bucket: Vec<u64> = rights[pi].clone()
+                    naive_sib_insert(mut bucket, i, nodes)
+                    rights[pi] = bucket
+                    placed = true
+                },
+                Option.None => (),
+            },
+            Option.None => (),
+        }
+        if !placed {
+            match c.right {
+                Option.Some { value: r } => match naive_fugue_find(nodes, r) {
+                    Option.Some { value: pi } => {
+                        let bucket: Vec<u64> = lefts[pi].clone()
+                        naive_sib_insert(mut bucket, i, nodes)
+                        lefts[pi] = bucket
+                    },
+                    Option.None => naive_sib_insert(mut roots, i, nodes),
+                },
+                Option.None => naive_sib_insert(mut roots, i, nodes),
+            }
+        }
+    }
+    let out: Vec<fibrine.text.FugueChar> = []
+    for r in roots {
+        for c in naive_fugue_walk(r, nodes, lefts, rights) { out.push(c) }
+    }
+    out
+}
+
+priv fn naive_fugue_put(mut nodes: Vec<fibrine.text.FugueChar>, c: fibrine.text.FugueChar) {
+    for i in 0..nodes.len() {
+        if nodes[i].id == c.id {
+            if c.deleted { nodes[i].deleted = true }
+            return
+        }
+    }
+    nodes.push(c)
+}
+
+/// Oracle: union both node sets (tombstone wins), apply both tombstone sets, sort by id, then
+/// integrate one node at a time in id order by re-deriving the tree (recursive traversal).
+priv fn naive_fugue_merge_chars(a: fibrine.text.Fugue, b: fibrine.text.Fugue) -> Vec<fibrine.text.FugueChar> {
+    let nodes: Vec<fibrine.text.FugueChar> = []
+    for c in a.chars { naive_fugue_put(mut nodes, c) }
+    for c in b.chars { naive_fugue_put(mut nodes, c) }
+    let tombs: Vec<fibrine.core.OpId> = []
+    for t in a.tombstones { if !tombs.contains(t) { tombs.push(t) } }
+    for t in b.tombstones { if !tombs.contains(t) { tombs.push(t) } }
+    for i in 0..nodes.len() {
+        if tombs.contains(nodes[i].id) { nodes[i].deleted = true }
+    }
+    nodes.sort_by { x, y => x.id.cmp(y.id) }
+    let out: Vec<fibrine.text.FugueChar> = []
+    for i in 0..nodes.len() {
+        let partial: Vec<fibrine.text.FugueChar> = []
+        for j in 0..=i { partial.push(nodes[j]) }
+        out = naive_fugue_order(partial)
+    }
+    out
+}
+
+priv fn fast_fugue_chars(p: FuguePair) -> Vec<fibrine.text.FugueChar> {
+    fibrine.text.Fugue.merge(p.a, p.b).chars
+}
+
+priv fn naive_fugue_chars_pair(p: FuguePair) -> Vec<fibrine.text.FugueChar> {
+    naive_fugue_merge_chars(p.a, p.b)
+}
+
+test "differential: Fugue.merge matches incremental tree-rule integration in id order" (seed: u64) {
+    verify.compare<FuguePair, Vec<fibrine.text.FugueChar>>(
+        .{ name: "fugue_merge", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> FuguePair { gen_fugue_pair(mut t) },
+        |p: FuguePair| -> Vec<fibrine.text.FugueChar> { fast_fugue_chars(p) },
+        |p: FuguePair| -> Vec<fibrine.text.FugueChar> { naive_fugue_chars_pair(p) },
+    )
+}
+
+test "differential: Fugue.merge char sequence matches the oracle on deterministic small cases" {
+    let n0: fibrine.text.FugueChar = fibrine.text.FugueChar {
+        id: fugue_node_id(0u64), left: Option.None, right: Option.None, ch: 97u32, deleted: false,
+    }
+    let n1: fibrine.text.FugueChar = fibrine.text.FugueChar {
+        id: fugue_node_id(1u64), left: Option.Some { value: fugue_node_id(0u64) }, right: Option.None,
+        ch: 98u32, deleted: false,
+    }
+    let n2: fibrine.text.FugueChar = fibrine.text.FugueChar {
+        id: fugue_node_id(2u64), left: Option.Some { value: fugue_node_id(0u64) }, right: Option.None,
+        ch: 99u32, deleted: false,
+    }
+    let n3: fibrine.text.FugueChar = fibrine.text.FugueChar {
+        id: fugue_node_id(3u64), left: Option.None, right: Option.Some { value: fugue_node_id(0u64) },
+        ch: 100u32, deleted: false,
+    }
+    let n1_dead: fibrine.text.FugueChar = fibrine.text.FugueChar {
+        id: fugue_node_id(1u64), left: Option.Some { value: fugue_node_id(0u64) }, right: Option.None,
+        ch: 98u32, deleted: true,
+    }
+    let empty: fibrine.text.Fugue = fibrine.text.Fugue.new()
+    let one: fibrine.text.Fugue = fibrine.text.Fugue { chars: [n0], tombstones: Vec.new<fibrine.core.OpId>() }
+    let left: fibrine.text.Fugue = fibrine.text.Fugue { chars: [n0, n1], tombstones: Vec.new<fibrine.core.OpId>() }
+    let right: fibrine.text.Fugue = fibrine.text.Fugue { chars: [n0, n2], tombstones: Vec.new<fibrine.core.OpId>() }
+    let lchild: fibrine.text.Fugue = fibrine.text.Fugue { chars: [n0, n3], tombstones: Vec.new<fibrine.core.OpId>() }
+    let dead: fibrine.text.Fugue = fibrine.text.Fugue { chars: [n1_dead], tombstones: Vec.new<fibrine.core.OpId>() }
+    let pairs: Vec<(fibrine.text.Fugue, fibrine.text.Fugue)> = [
+        (empty.clone(), empty.clone()),
+        (one.clone(), empty.clone()),
+        (left.clone(), right.clone()),
+        (right.clone(), left.clone()),
+        (left.clone(), left.clone()),
+        (lchild.clone(), left.clone()),
+        (dead.clone(), left.clone()),
+        (left.clone(), dead.clone()),
+    ]
+    for pair in pairs {
+        let (a, b) = pair
+        let fast: fibrine.text.Fugue = fibrine.text.Fugue.merge(a, b)
+        let oracle: Vec<fibrine.text.FugueChar> = naive_fugue_merge_chars(a, b)
+        assert fast.chars == oracle
+        assert fast.chars == fibrine.text.Fugue.merge(b, a).chars
     }
 }

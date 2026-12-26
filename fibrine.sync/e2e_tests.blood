@@ -2,87 +2,6 @@
 /// Merkle sync protocol and converge.
 namespace fibrine.sync
 
-priv fn e_u32(b: [u8], at: u64) -> u32 {
-    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
-}
-
-priv fn e_u64(b: [u8], at: u64) -> u64 {
-    e_u32(b, at).to_u64() | (e_u32(b, at + 4u64).to_u64() << 32u64)
-}
-
-priv fn push_opid(mut out: std.bytes.Bytes, id: fibrine.core.OpId) {
-    out.push_u32_le(id.agent)
-    out.push_u64_le(id.time)
-    out.push_u64_le(id.seq)
-}
-
-priv fn read_opid(b: [u8], at: u64) -> fibrine.core.OpId {
-    fibrine.core.OpId.new(e_u32(b, at), e_u64(b, at + 4u64), e_u64(b, at + 12u64))
-}
-
-/// Wire encoding of one Fugue operation (little-endian).
-pub fn encode_fugue_op(op: fibrine.text.FugueOp) -> Vec<u8> {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    match op {
-        fibrine.text.FugueOp.Insert { id, left, right, ch } => {
-            out.push_byte(0u8)
-            push_opid(mut out, id)
-            match left {
-                Option.Some(l) => { out.push_byte(1u8); push_opid(mut out, l) },
-                Option.None => out.push_byte(0u8),
-            }
-            match right {
-                Option.Some(r) => { out.push_byte(1u8); push_opid(mut out, r) },
-                Option.None => out.push_byte(0u8),
-            }
-            out.push_u32_le(ch)
-        },
-        fibrine.text.FugueOp.Delete { target } => {
-            out.push_byte(1u8)
-            push_opid(mut out, target)
-        },
-    }
-    std.bytes.Bytes.into_vec(out)
-}
-
-/// Decode a wire operation.
-pub fn decode_fugue_op(b: [u8]) -> fibrine.text.FugueOp {
-    if b[0] == 0u8 {
-        let id: fibrine.core.OpId = read_opid(b, 1u64)
-        let has_left: bool = b[21] == 1u8
-        let left: Option<fibrine.core.OpId> = if has_left { Option.Some(read_opid(b, 22u64)) } else { Option.None }
-        let right_at: u64 = if has_left { 42u64 } else { 22u64 }
-        let has_right: bool = b[right_at] == 1u8
-        let right: Option<fibrine.core.OpId> = if has_right { Option.Some(read_opid(b, right_at + 1u64)) } else { Option.None }
-        let ch_at: u64 = if has_right { right_at + 21u64 } else { right_at + 1u64 }
-        fibrine.text.FugueOp.Insert { id: id, left: left, right: right, ch: e_u32(b, ch_at) }
-    } else {
-        fibrine.text.FugueOp.Delete { target: read_opid(b, 1u64) }
-    }
-}
-
-/// The id of a Fugue operation.
-priv fn op_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
-    match op {
-        fibrine.text.FugueOp.Insert { id, .. } => id,
-        fibrine.text.FugueOp.Delete { target } => target,
-    }
-}
-
-/// Append a batch of ops to a log.
-pub fn log_ops(mut log: OpLog, ops: Vec<fibrine.text.FugueOp>) {
-    for op in ops {
-        OpLog.append(mut log, op_id(op), encode_fugue_op(op))
-    }
-}
-
-/// Apply every operation of a log to a replica, in log order.
-pub fn replay(mut r: fibrine.text.FugueReplica, log: OpLog) {
-    for rec in log.ops {
-        fibrine.text.FugueReplica.apply_op(mut r, decode_fugue_op(rec.payload))
-    }
-}
-
 test "e2e: two Fugue replicas sync through the Merkle protocol and converge" {
     let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
     let b: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
@@ -103,4 +22,3 @@ test "e2e: two Fugue replicas sync through the Merkle protocol and converge" {
     assert t.contains("hello") && t.contains("world")
     assert t == "helloworld" || t == "worldhello"
 }
-

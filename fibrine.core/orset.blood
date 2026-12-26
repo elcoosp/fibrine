@@ -113,29 +113,122 @@ pub fn OrSet.len<E: std.Clone + std.Eq>(s: OrSet<E>) -> u64 {
     OrSet.elements(s).len()
 }
 
+/// Whether `(elem, dot)` appears in `tombstones`, which is sorted by dot: binary search on the dot,
+/// then scan the (normally one-element) equal-dot window for the element.
+priv fn tombs_have<E: std.Eq>(tombstones: [OrPair<E>], elem: E, dot: Dot) -> bool {
+    let lo: u64 = 0u64
+    let hi: u64 = tombstones.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        match tombstones[mid].dot.cmp(dot) {
+            std.Ordering.Equal => {
+                let k: u64 = mid
+                while k > 0u64 && tombstones[k - 1u64].dot == dot { k -= 1u64 }
+                while k < tombstones.len() && tombstones[k].dot == dot {
+                    if tombstones[k].elem == elem { return true }
+                    k += 1u64
+                }
+                return false
+            },
+            std.Ordering.Less => { lo = mid + 1u64 },
+            std.Ordering.Greater => { hi = mid },
+        }
+    }
+    false
+}
+
+/// Two-pointer union of two sorted tombstone lists: sorted by dot, deduplicated by `(elem, dot)`.
+priv fn tombs_union<E: std.Clone + std.Eq>(a: [OrPair<E>], b: [OrPair<E>]) -> Vec<OrPair<E>> {
+    let out: Vec<OrPair<E>> = []
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < a.len() && j < b.len() {
+        match a[i].dot.cmp(b[j].dot) {
+            std.Ordering.Less => {
+                out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+                i += 1u64
+            },
+            std.Ordering.Greater => {
+                out.push(OrPair { elem: b[j].elem.clone(), dot: b[j].dot })
+                j += 1u64
+            },
+            std.Ordering.Equal => {
+                out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+                if a[i].elem == b[j].elem { j += 1u64 }
+                i += 1u64
+            },
+        }
+    }
+    while i < a.len() {
+        out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+        i += 1u64
+    }
+    while j < b.len() {
+        out.push(OrPair { elem: b[j].elem.clone(), dot: b[j].dot })
+        j += 1u64
+    }
+    out
+}
+
+/// Two-pointer merge of two sorted live-pair lists, dropping tombstoned pairs and duplicates.
+priv fn live_union<E: std.Clone + std.Eq>(a: [OrPair<E>], b: [OrPair<E>], tombs: [OrPair<E>]) -> Vec<OrPair<E>> {
+    let out: Vec<OrPair<E>> = []
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < a.len() && j < b.len() {
+        match a[i].dot.cmp(b[j].dot) {
+            std.Ordering.Less => {
+                if !tombs_have(tombs, a[i].elem, a[i].dot) {
+                    out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+                }
+                i += 1u64
+            },
+            std.Ordering.Greater => {
+                if !tombs_have(tombs, b[j].elem, b[j].dot) {
+                    out.push(OrPair { elem: b[j].elem.clone(), dot: b[j].dot })
+                }
+                j += 1u64
+            },
+            std.Ordering.Equal => {
+                if a[i].elem == b[j].elem {
+                    if !tombs_have(tombs, a[i].elem, a[i].dot) {
+                        out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+                    }
+                    i += 1u64
+                    j += 1u64
+                } else {
+                    if !tombs_have(tombs, a[i].elem, a[i].dot) {
+                        out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+                    }
+                    if !tombs_have(tombs, b[j].elem, b[j].dot) {
+                        out.push(OrPair { elem: b[j].elem.clone(), dot: b[j].dot })
+                    }
+                    i += 1u64
+                    j += 1u64
+                }
+            },
+        }
+    }
+    while i < a.len() {
+        if !tombs_have(tombs, a[i].elem, a[i].dot) {
+            out.push(OrPair { elem: a[i].elem.clone(), dot: a[i].dot })
+        }
+        i += 1u64
+    }
+    while j < b.len() {
+        if !tombs_have(tombs, b[j].elem, b[j].dot) {
+            out.push(OrPair { elem: b[j].elem.clone(), dot: b[j].dot })
+        }
+        j += 1u64
+    }
+    out
+}
+
 /// Pure merge: union of live pairs and tombstones. A pair tombstoned in either input is dropped;
-/// the result is sorted, so `merge(a, b) == merge(b, a)` as state equality.
+/// the result is sorted, so `merge(a, b) == merge(b, a)` as state equality. Both inputs are
+/// canonical (sorted by dot), so the union is a linear two-pointer merge.
 pub fn OrSet.merge<E: std.Clone + std.Eq>(a: OrSet<E>, b: OrSet<E>) -> OrSet<E> {
-    let tombs: Vec<OrPair<E>> = []
-    for p in a.tombstones {
-        if !pairs_have(tombs, p.elem, p.dot) { tombs.push(OrPair { elem: p.elem.clone(), dot: p.dot }) }
-    }
-    for p in b.tombstones {
-        if !pairs_have(tombs, p.elem, p.dot) { tombs.push(OrPair { elem: p.elem.clone(), dot: p.dot }) }
-    }
-    let pairs: Vec<OrPair<E>> = []
-    for p in a.pairs {
-        if !pairs_have(tombs, p.elem, p.dot) && !pairs_have(pairs, p.elem, p.dot) {
-            pairs.push(OrPair { elem: p.elem.clone(), dot: p.dot })
-        }
-    }
-    for p in b.pairs {
-        if !pairs_have(tombs, p.elem, p.dot) && !pairs_have(pairs, p.elem, p.dot) {
-            pairs.push(OrPair { elem: p.elem.clone(), dot: p.dot })
-        }
-    }
-    let sorted_tombs: Vec<OrPair<E>> = tombs
-    pairs_sort(mut sorted_tombs)
-    pairs_sort(mut pairs)
-    OrSet { pairs: pairs, tombstones: sorted_tombs }
+    let tombs: Vec<OrPair<E>> = tombs_union(a.tombstones, b.tombstones)
+    let pairs: Vec<OrPair<E>> = live_union(a.pairs, b.pairs, tombs)
+    OrSet { pairs: pairs, tombstones: tombs }
 }

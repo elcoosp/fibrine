@@ -103,6 +103,154 @@ priv fn perf_check_canonical(r: FugueReplica) {
     assert Fugue.text(rebuilt) == FugueReplica.text(r)
 }
 
+/// Append single characters at the visible end of an RGA until `n` visible characters.
+priv fn rga_append_to(n: u64) -> u64 {
+    let r: TextReplica = TextReplica.new(1u32)
+    let _seed: Vec<TextOp> = TextReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    while TextReplica.len(r) < n {
+        let at: u64 = TextReplica.len(r)
+        let _o: Vec<TextOp> = TextReplica.insert(mut r, at, "x")
+    }
+    TextReplica.len(r)
+}
+
+/// Prepend single characters to an RGA until `n` visible characters.
+priv fn rga_prepend_to(n: u64) -> u64 {
+    let r: TextReplica = TextReplica.new(1u32)
+    let _seed: Vec<TextOp> = TextReplica.insert(mut r, 0u64, "abcdefghijklmnopqrst")
+    while TextReplica.len(r) < n {
+        let _o: Vec<TextOp> = TextReplica.insert(mut r, 0u64, "x")
+    }
+    TextReplica.len(r)
+}
+
+test "perf: rga append cost at 100, 500 and 1000 visible characters" {
+    let n1: u64 = 100u64
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = rga_append_to(n1)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("rga append n=${l1} ns=${d1}")
+    let n2: u64 = 500u64
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = rga_append_to(n2)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("rga append n=${l2} ns=${d2}")
+    let n3: u64 = 1000u64
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = rga_append_to(n3)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("rga append n=${l3} ns=${d3}")
+    assert l1 == n1 && l2 == n2 && l3 == n3
+}
+
+test "perf: rga prepend cost at 100, 500 and 1000 visible characters" {
+    let n1: u64 = 100u64
+    let t1: u64 = std.perf.now_ns()
+    let l1: u64 = rga_prepend_to(n1)
+    let d1: u64 = std.perf.now_ns() - t1
+    let _ = dbg("rga prepend n=${l1} ns=${d1}")
+    let n2: u64 = 500u64
+    let t2: u64 = std.perf.now_ns()
+    let l2: u64 = rga_prepend_to(n2)
+    let d2: u64 = std.perf.now_ns() - t2
+    let _ = dbg("rga prepend n=${l2} ns=${d2}")
+    let n3: u64 = 1000u64
+    let t3: u64 = std.perf.now_ns()
+    let l3: u64 = rga_prepend_to(n3)
+    let d3: u64 = std.perf.now_ns() - t3
+    let _ = dbg("rga prepend n=${l3} ns=${d3}")
+    assert l1 == n1 && l2 == n2 && l3 == n3
+}
+
+/// Check the incremental RGA order equals a full canonical rebuild, and the text matches it.
+priv fn perf_check_rga_canonical(r: TextReplica) {
+    let rebuilt: Rga = Rga.merge(Rga.new(), Rga.duplicate(r.rga))
+    assert rebuilt == r.rga
+    assert Rga.text(rebuilt) == TextReplica.text(r)
+}
+
+test "perf: incremental rga order equals a full canonical rebuild (seeded random edits)" (seed: u64) {
+    let st: u64 = perf_lcg(seed + 5u64)
+    let r: TextReplica = TextReplica.new(1u32)
+    let _seed: Vec<TextOp> = TextReplica.insert(mut r, 0u64, "abcdefghijkl")
+    perf_check_rga_canonical(r)
+    let s: u64 = st
+    for i in 0..40u64 {
+        s = perf_lcg(s)
+        let kind: u64 = (s >> 33u64) % 4u64
+        let len: u64 = TextReplica.len(r)
+        if kind == 0u64 && len > 2u64 {
+            let at: u64 = (s >> 41u64) % (len - 1u64)
+            let _d: Vec<TextOp> = TextReplica.delete(mut r, at, 1u64)
+        } else {
+            let at: u64 = if len == 0u64 { 0u64 } else { (s >> 41u64) % (len + 1u64) }
+            let blk: str = if kind == 1u64 { "xy" } else if kind == 2u64 { "q" } else { "Z" }
+            let _o: Vec<TextOp> = TextReplica.insert(mut r, at, blk)
+        }
+        perf_check_rga_canonical(r)
+    }
+    assert TextReplica.len(r) > 0u64
+}
+
+/// Quadratic reference merge for an OR-Set: union, tombstone filter, dedupe, sort.
+priv fn perf_naive_pair_has<E: std.Eq>(pairs: [fibrine.core.OrPair<E>], elem: E, dot: fibrine.core.Dot) -> bool {
+    for p in pairs {
+        if p.dot == dot && p.elem == elem { return true }
+    }
+    false
+}
+
+priv fn perf_naive_orset_merge(a: fibrine.core.OrSet<u64>, b: fibrine.core.OrSet<u64>) -> fibrine.core.OrSet<u64> {
+    let tombs: Vec<fibrine.core.OrPair<u64>> = []
+    for p in a.tombstones {
+        if !perf_naive_pair_has(tombs, p.elem, p.dot) { tombs.push(fibrine.core.OrPair { elem: p.elem, dot: p.dot }) }
+    }
+    for p in b.tombstones {
+        if !perf_naive_pair_has(tombs, p.elem, p.dot) { tombs.push(fibrine.core.OrPair { elem: p.elem, dot: p.dot }) }
+    }
+    let pairs: Vec<fibrine.core.OrPair<u64>> = []
+    for p in a.pairs {
+        if !perf_naive_pair_has(tombs, p.elem, p.dot) && !perf_naive_pair_has(pairs, p.elem, p.dot) {
+            pairs.push(fibrine.core.OrPair { elem: p.elem, dot: p.dot })
+        }
+    }
+    for p in b.pairs {
+        if !perf_naive_pair_has(tombs, p.elem, p.dot) && !perf_naive_pair_has(pairs, p.elem, p.dot) {
+            pairs.push(fibrine.core.OrPair { elem: p.elem, dot: p.dot })
+        }
+    }
+    tombs.sort_by { x, y => x.dot.cmp(y.dot) }
+    pairs.sort_by { x, y => x.dot.cmp(y.dot) }
+    fibrine.core.OrSet { pairs: pairs, tombstones: tombs }
+}
+
+test "perf: orset merge matches the quadratic reference and is canonical (seeded random states)" (seed: u64) {
+    let st: u64 = perf_lcg(seed + 7u64)
+    let a: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new()
+    let b: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new()
+    let s: u64 = st
+    for step in 0..60u64 {
+        s = perf_lcg(s)
+        let kind: u64 = (s >> 33u64) % 4u64
+        let e: u64 = (s >> 41u64) % 6u64
+        if kind == 0u64 {
+            fibrine.core.OrSet.add(mut a, e, fibrine.core.Dot.new(1u32, step))
+        } else if kind == 1u64 {
+            fibrine.core.OrSet.remove(mut a, e)
+        } else if kind == 2u64 {
+            fibrine.core.OrSet.add(mut b, e, fibrine.core.Dot.new(2u32, step))
+        } else {
+            fibrine.core.OrSet.remove(mut b, e)
+        }
+    }
+    let fast: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a, b)
+    let reference: fibrine.core.OrSet<u64> = perf_naive_orset_merge(a, b)
+    assert fast == reference
+    assert fast == fibrine.core.OrSet.merge(b, a)
+    assert fibrine.core.OrSet.merge(a, a) == a
+    assert fibrine.core.OrSet.merge(b, b) == b
+}
+
 test "perf: incremental fugue order equals a full canonical rebuild (seeded random edits)" (seed: u64) {
     let st: u64 = perf_lcg(seed + 1u64)
     let r: FugueReplica = FugueReplica.new(1u32)
@@ -125,3 +273,4 @@ test "perf: incremental fugue order equals a full canonical rebuild (seeded rand
     }
     assert FugueReplica.len(r) > 0u64
 }
+

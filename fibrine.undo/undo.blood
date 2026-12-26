@@ -3,6 +3,11 @@
 /// Each local edit is recorded as the ids it inserted and the ids it deleted. Undo inverts the
 /// edit on the local replica: inserted characters are tombstoned, deleted characters are restored
 /// (`deleted = false`). Remote edits are never touched, so undo stays local-aware.
+///
+/// Both sequence kinds are supported: RGA (`undo`/`redo` on a `TextReplica`) and Fugue
+/// (`undo_fugue`/`redo_fugue` on a `FugueReplica`). Restoring a character also drops its id from
+/// the sequence's sorted tombstone list, so a stale tombstone can never resurrect the delete after
+/// a later merge; re-tombstoning re-inserts the id keeping the list sorted and deduplicated.
 namespace fibrine.undo
 
 /// One undoable local edit.
@@ -40,13 +45,101 @@ pub fn UndoStack.record(mut s: UndoStack, group: UndoGroup) {
     s.redo_groups.clear()
 }
 
-/// Set the tombstone flag of `id` on a replica's sequence.
+/// Add `id` to a tombstone list, keeping it sorted and deduplicated.
+priv fn add_tombstone(mut tombs: Vec<fibrine.core.OpId>, id: fibrine.core.OpId) {
+    if !tombs.contains(id) {
+        tombs.push(id)
+        tombs.sort()
+    }
+}
+
+/// Remove every occurrence of `id` from a tombstone list, preserving sorted order.
+priv fn drop_tombstone(mut tombs: Vec<fibrine.core.OpId>, id: fibrine.core.OpId) {
+    let kept: Vec<fibrine.core.OpId> = []
+    for t in tombs.clone() {
+        if t != id { kept.push(t) }
+    }
+    tombs = kept
+}
+
+/// Set the tombstone flag of `id` on an RGA replica, keeping tombstones canonical.
 priv fn set_deleted(mut r: fibrine.text.TextReplica, id: fibrine.core.OpId, deleted: bool) {
     for i in 0..r.rga.chars.len() {
         if r.rga.chars[i].id == id {
             r.rga.chars[i].deleted = deleted
         }
     }
+    if deleted {
+        add_tombstone(mut r.rga.tombstones, id)
+    } else {
+        drop_tombstone(mut r.rga.tombstones, id)
+    }
+}
+
+/// Set the tombstone flag of `id` on a Fugue replica, keeping tombstones canonical.
+priv fn set_deleted_fugue(mut r: fibrine.text.FugueReplica, id: fibrine.core.OpId, deleted: bool) {
+    for i in 0..r.fugue.chars.len() {
+        if r.fugue.chars[i].id == id {
+            r.fugue.chars[i].deleted = deleted
+        }
+    }
+    if deleted {
+        add_tombstone(mut r.fugue.tombstones, id)
+    } else {
+        drop_tombstone(mut r.fugue.tombstones, id)
+    }
+}
+
+/// Record a local RGA insert batch as one undoable edit.
+pub fn UndoStack.record_rga_insert(mut s: UndoStack, ops: Vec<fibrine.text.TextOp>) {
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in ops {
+        match op {
+            fibrine.text.TextOp.Insert { id, .. } => ids.push(id),
+            _ => (),
+        }
+    }
+    s.undo_groups.push(UndoGroup { inserts: ids, deletes: Vec.new<fibrine.core.OpId>() })
+    s.redo_groups.clear()
+}
+
+/// Record a local RGA delete batch as one undoable edit.
+pub fn UndoStack.record_rga_delete(mut s: UndoStack, ops: Vec<fibrine.text.TextOp>) {
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in ops {
+        match op {
+            fibrine.text.TextOp.Delete { target } => ids.push(target),
+            _ => (),
+        }
+    }
+    s.undo_groups.push(UndoGroup { inserts: Vec.new<fibrine.core.OpId>(), deletes: ids })
+    s.redo_groups.clear()
+}
+
+/// Record a local Fugue insert batch as one undoable edit.
+pub fn UndoStack.record_fugue_insert(mut s: UndoStack, ops: Vec<fibrine.text.FugueOp>) {
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in ops {
+        match op {
+            fibrine.text.FugueOp.Insert { id, .. } => ids.push(id),
+            _ => (),
+        }
+    }
+    s.undo_groups.push(UndoGroup { inserts: ids, deletes: Vec.new<fibrine.core.OpId>() })
+    s.redo_groups.clear()
+}
+
+/// Record a local Fugue delete batch as one undoable edit.
+pub fn UndoStack.record_fugue_delete(mut s: UndoStack, ops: Vec<fibrine.text.FugueOp>) {
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in ops {
+        match op {
+            fibrine.text.FugueOp.Delete { target } => ids.push(target),
+            _ => (),
+        }
+    }
+    s.undo_groups.push(UndoGroup { inserts: Vec.new<fibrine.core.OpId>(), deletes: ids })
+    s.redo_groups.clear()
 }
 
 /// Undo the most recent local edit. Returns the ids the undo touched.
@@ -72,6 +165,36 @@ pub fn UndoStack.redo(mut s: UndoStack, mut r: fibrine.text.TextReplica) -> Vec<
         Option.Some(g) => {
             for id in g.inserts { set_deleted(mut r, id, false); touched.push(id) }
             for id in g.deletes { set_deleted(mut r, id, true); touched.push(id) }
+            s.undo_groups.push(g)
+        },
+        Option.None => (),
+    }
+    touched
+}
+
+/// Undo the most recent local edit on a Fugue replica. Returns the ids the undo touched.
+pub fn UndoStack.undo_fugue(mut s: UndoStack, mut r: fibrine.text.FugueReplica) -> Vec<fibrine.core.OpId> {
+    let touched: Vec<fibrine.core.OpId> = []
+    let popped: Option<UndoGroup> = try { Option.Some(s.undo_groups.pop()?) } catch { std.NotFound { .. } => Option.None }
+    match popped {
+        Option.Some(g) => {
+            for id in g.inserts { set_deleted_fugue(mut r, id, true); touched.push(id) }
+            for id in g.deletes { set_deleted_fugue(mut r, id, false); touched.push(id) }
+            s.redo_groups.push(g)
+        },
+        Option.None => (),
+    }
+    touched
+}
+
+/// Redo the most recently undone edit on a Fugue replica. Returns the ids the redo touched.
+pub fn UndoStack.redo_fugue(mut s: UndoStack, mut r: fibrine.text.FugueReplica) -> Vec<fibrine.core.OpId> {
+    let touched: Vec<fibrine.core.OpId> = []
+    let popped: Option<UndoGroup> = try { Option.Some(s.redo_groups.pop()?) } catch { std.NotFound { .. } => Option.None }
+    match popped {
+        Option.Some(g) => {
+            for id in g.inserts { set_deleted_fugue(mut r, id, false); touched.push(id) }
+            for id in g.deletes { set_deleted_fugue(mut r, id, true); touched.push(id) }
             s.undo_groups.push(g)
         },
         Option.None => (),

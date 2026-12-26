@@ -173,3 +173,19 @@ BASE_SINGLE_AGENT=1 OUT=results-single-base.json SEEDS=100 node harness.js
 The harness writes full statistics to `results.json` (and the supplementary run to
 `results-single-base.json`), including the first 20 mismatch schedules. The standalone driver and
 its scratch workspace live under `~/.capy/work/differential/`.
+
+## Post-fix rerun (2026-12-26)
+
+After the `OpId` ordering fix (`fibrine.core.OpId` now derives `Ord` over `(time, agent, seq)`),
+the vendored sources were refreshed and the same 600 schedules were re-run
+(`results-postfix.json`):
+
+| Implementation | Sequential (200) | Concurrent regions (200) | Concurrent deletes (200) | Total (600) |
+|---|---:|---:|---:|---:|
+| Yjs | 200 | 200 | 200 | 600 |
+| Automerge | 200 | 200 | 200 | 600 |
+| Loro | 200 | 200 | 200 | 600 |
+| fibrine RGA (`TextReplica`) | 200 | 200 | 200 | 600 |
+| fibrine Fugue (`FugueReplica`) | 200 | 200 | 200 | 600 |
+
+All five implementations now agree with the reference on every schedule.

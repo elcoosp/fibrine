@@ -17,14 +17,18 @@ Every claim below names where it is checked. A claim without a check is not made
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
+| Undo/redo round-trips an edit and cleans tombstones: restore drops the id from the sorted tombstone list, redo re-adds it sorted, `merge(s, s) == s` throughout (RGA + Fugue) | `fibrine.verify` seeded `undo invariants` tests + `fibrine.undo` tests | tested |
 | End-to-end: two Fugue replicas converge after Merkle sync of their ops, and after a columnar store round-trip | `fibrine.sync` / `fibrine.store` e2e tests | tested |
 | Fugue non-interleaving over 200 random seeds | `blood test --seeds 0:200 -k 'non-interleaving holds for random' fibrine.text` | tested |
 | No `unsafe`, no FFI, no GC in library packages | `caps: []` in every `package.blood`; zero `unsafe` in sources | inspected |
 | Linearizability of the sync protocol (append, absorb, sync_round) | `fibrine.verify` linearizability proofs | proven |
 | Rich-text marks (Peritext-style, expand) merge laws + convergence | `fibrine.verify`: `rich-text marks` | proven |
-| Differential: store codec, `missing_ops`, `Rga.merge` agree with naive oracles | `fibrine.verify` differential tests | tested |
+| Differential: store codec, `missing_ops`, `Rga.merge`, `OrSet.merge`, `Fugue.merge` agree with naive oracles | `fibrine.verify` differential tests (128 seeded trials each) | tested |
+| `OrSet.merge` equals the union/tombstone-filter/dedup/sort reference over random add/remove replica states | `fibrine.verify`: `OrSet.merge matches the union/tombstone-filter oracle` | tested |
+| `Fugue.merge` char sequence equals incremental tree-rule integration in id order over random node sets | `fibrine.verify`: `Fugue.merge matches incremental tree-rule integration in id order` | tested |
 | Adversarial: malformed store inputs, reversed/duplicate/dropped delivery, delete-before-insert, out-of-range positions | seeded fuzz + regression tests | tested |
 | OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
+| Fugue insert at 1000 chars: append 41.7 ms (147× faster), prepend 478 ms (22×), seeded random 587 ms (22×); SLO ceilings 500 ms / 2 s / 2 s | `bench/ledger.jsonl`, `bench/slo.toml`, `fibrine.text` perf tests | measured |
 | A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |
 
 ## Reproduce

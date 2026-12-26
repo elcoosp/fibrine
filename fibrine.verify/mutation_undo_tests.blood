@@ -1,0 +1,253 @@
+/// fibrine.verify — coverage for the UndoStack invariants: undo/redo round-trip and canonical
+/// tombstone cleanup on both sequence kinds (RGA `TextReplica`, Fugue `FugueReplica`).
+///
+/// A restored character must leave the sequence's sorted tombstone list (a stale tombstone would
+/// resurrect the delete on the next merge), and a re-tombstoned character must re-enter it sorted
+/// and deduplicated. The canonical-state predicate `merge(s, s) == s` catches a stale tombstone,
+/// as the negative control at the end shows.
+namespace fibrine.verify
+
+priv fn undo_tombstones_canonical(tombs: [fibrine.core.OpId]) -> bool {
+    for i: u64 in 1u64..tombs.len() {
+        match tombs[i - 1u64].cmp(tombs[i]) {
+            std.Ordering.Less => (),
+            _ => { return false },
+        }
+    }
+    true
+}
+
+priv fn rga_undo_state_ok(r: fibrine.text.TextReplica) -> bool {
+    undo_tombstones_canonical(r.rga.tombstones)
+        && fibrine.text.Rga.merge(fibrine.text.Rga.duplicate(r.rga), fibrine.text.Rga.duplicate(r.rga)) == r.rga
+}
+
+priv fn fugue_undo_state_ok(r: fibrine.text.FugueReplica) -> bool {
+    undo_tombstones_canonical(r.fugue.tombstones)
+        && fibrine.text.Fugue.merge(fibrine.text.Fugue.duplicate(r.fugue), fibrine.text.Fugue.duplicate(r.fugue)) == r.fugue
+}
+
+test "undo invariants: RGA restore drops the tombstone and redo re-adds it sorted" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+    let _ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "abcde")
+    let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 1u64, 2u64)
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in dels {
+        match op { fibrine.text.TextOp.Delete { target } => ids.push(target), _ => () }
+    }
+    fibrine.undo.UndoStack.record_rga_delete(mut s, dels)
+    let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == "abcde"
+    for id in ids {
+        assert !r.rga.tombstones.contains(id)
+    }
+    assert rga_undo_state_ok(r)
+    let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == "ade"
+    for id in ids {
+        assert r.rga.tombstones.contains(id)
+    }
+    assert rga_undo_state_ok(r)
+}
+
+test "undo invariants: RGA undo/redo round-trip on insert batches" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "hello")
+    fibrine.undo.UndoStack.record_rga_insert(mut s, ops)
+    let before_text: str = fibrine.text.TextReplica.text(r)
+    let before_tombs: Vec<fibrine.core.OpId> = r.rga.tombstones.clone()
+    assert rga_undo_state_ok(r)
+    let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == ""
+    assert rga_undo_state_ok(r)
+    let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == before_text
+    assert r.rga.tombstones == before_tombs
+    assert rga_undo_state_ok(r)
+    assert !fibrine.undo.UndoStack.can_redo(s)
+}
+
+test "undo invariants: a new edit clears the redo stack and reaches one undo round-trip" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+    let a: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "ab")
+    fibrine.undo.UndoStack.record_rga_insert(mut s, a)
+    let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+    assert fibrine.undo.UndoStack.can_redo(s)
+    let b: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "cd")
+    fibrine.undo.UndoStack.record_rga_insert(mut s, b)
+    assert !fibrine.undo.UndoStack.can_redo(s)
+    assert rga_undo_state_ok(r)
+    let _u2: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+    assert fibrine.text.TextReplica.text(r) == ""
+    assert rga_undo_state_ok(r)
+}
+
+test "undo invariants: Fugue restore drops the tombstone and redo re-adds it sorted" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+    let _ins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abcde")
+    let dels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, 1u64, 2u64)
+    let ids: Vec<fibrine.core.OpId> = []
+    for op in dels {
+        match op { fibrine.text.FugueOp.Delete { target } => ids.push(target), _ => () }
+    }
+    fibrine.undo.UndoStack.record_fugue_delete(mut s, dels)
+    let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "abcde"
+    for id in ids {
+        assert !r.fugue.tombstones.contains(id)
+    }
+    assert fugue_undo_state_ok(r)
+    let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "ade"
+    for id in ids {
+        assert r.fugue.tombstones.contains(id)
+    }
+    assert fugue_undo_state_ok(r)
+}
+
+test "undo invariants: seeded RGA undo/redo round-trip and tombstone cleanup" (seed: u64) {
+    verify.property(
+        .{ name: "undo_rga_invariants", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> bool {
+            let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+            let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+            let steps: u64 = t.pick(16u64) + 1u64
+            for _i: u64 in 0..steps {
+                let choice: u64 = t.pick(5u64)
+                if choice == 0u64 || choice == 1u64 {
+                    let len: u64 = fibrine.text.TextReplica.len(r)
+                    let at: u64 = t.uint_span(0u64, len)
+                    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, at, "x")
+                    fibrine.undo.UndoStack.record_rga_insert(mut s, ops)
+                } else if choice == 2u64 {
+                    let len: u64 = fibrine.text.TextReplica.len(r)
+                    if len > 0u64 {
+                        let at: u64 = t.uint_span(0u64, len - 1u64)
+                        let count: u64 = t.pick(len - at) + 1u64
+                        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, at, count)
+                        fibrine.undo.UndoStack.record_rga_delete(mut s, ops)
+                    }
+                } else if choice == 3u64 {
+                    if fibrine.undo.UndoStack.can_undo(s) {
+                        let before_text: str = fibrine.text.TextReplica.text(r)
+                        let before_undo_n: u64 = s.undo_groups.len()
+                        let before_redo_n: u64 = s.redo_groups.len()
+                        let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+                        if !rga_undo_state_ok(r) { return false }
+                        let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
+                        if !rga_undo_state_ok(r) { return false }
+                        if fibrine.text.TextReplica.text(r) != before_text { return false }
+                        if s.undo_groups.len() != before_undo_n { return false }
+                        if s.redo_groups.len() != before_redo_n { return false }
+                        let _u2: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+                    }
+                } else {
+                    if fibrine.undo.UndoStack.can_redo(s) {
+                        let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
+                    }
+                }
+                if !rga_undo_state_ok(r) { return false }
+            }
+            let final_text: str = fibrine.text.TextReplica.text(r)
+            let undo_n: u64 = s.undo_groups.len()
+            let redo_n: u64 = s.redo_groups.len()
+            for _k: u64 in 0..undo_n {
+                let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
+                if !rga_undo_state_ok(r) { return false }
+            }
+            for _k: u64 in 0..undo_n {
+                let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
+                if !rga_undo_state_ok(r) { return false }
+            }
+            if fibrine.text.TextReplica.text(r) != final_text { return false }
+            if s.undo_groups.len() != undo_n || s.redo_groups.len() != redo_n { return false }
+            true
+        },
+    )
+}
+
+test "undo invariants: seeded Fugue undo/redo round-trip and tombstone cleanup" (seed: u64) {
+    verify.property(
+        .{ name: "undo_fugue_invariants", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> bool {
+            let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+            let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
+            let steps: u64 = t.pick(16u64) + 1u64
+            for _i: u64 in 0..steps {
+                let choice: u64 = t.pick(5u64)
+                if choice == 0u64 || choice == 1u64 {
+                    let len: u64 = fibrine.text.FugueReplica.len(r)
+                    let at: u64 = t.uint_span(0u64, len)
+                    let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, "x")
+                    fibrine.undo.UndoStack.record_fugue_insert(mut s, ops)
+                } else if choice == 2u64 {
+                    let len: u64 = fibrine.text.FugueReplica.len(r)
+                    if len > 0u64 {
+                        let at: u64 = t.uint_span(0u64, len - 1u64)
+                        let count: u64 = t.pick(len - at) + 1u64
+                        let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, at, count)
+                        fibrine.undo.UndoStack.record_fugue_delete(mut s, ops)
+                    }
+                } else if choice == 3u64 {
+                    if fibrine.undo.UndoStack.can_undo(s) {
+                        let before_text: str = fibrine.text.FugueReplica.text(r)
+                        let before_undo_n: u64 = s.undo_groups.len()
+                        let before_redo_n: u64 = s.redo_groups.len()
+                        let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo_fugue(mut s, mut r)
+                        if !fugue_undo_state_ok(r) { return false }
+                        let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo_fugue(mut s, mut r)
+                        if !fugue_undo_state_ok(r) { return false }
+                        if fibrine.text.FugueReplica.text(r) != before_text { return false }
+                        if s.undo_groups.len() != before_undo_n { return false }
+                        if s.redo_groups.len() != before_redo_n { return false }
+                        let _u2: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo_fugue(mut s, mut r)
+                    }
+                } else {
+                    if fibrine.undo.UndoStack.can_redo(s) {
+                        let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo_fugue(mut s, mut r)
+                    }
+                }
+                if !fugue_undo_state_ok(r) { return false }
+            }
+            let final_text: str = fibrine.text.FugueReplica.text(r)
+            let undo_n: u64 = s.undo_groups.len()
+            let redo_n: u64 = s.redo_groups.len()
+            for _k: u64 in 0..undo_n {
+                let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo_fugue(mut s, mut r)
+                if !fugue_undo_state_ok(r) { return false }
+            }
+            for _k: u64 in 0..undo_n {
+                let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo_fugue(mut s, mut r)
+                if !fugue_undo_state_ok(r) { return false }
+            }
+            if fibrine.text.FugueReplica.text(r) != final_text { return false }
+            if s.undo_groups.len() != undo_n || s.redo_groups.len() != redo_n { return false }
+            true
+        },
+    )
+}
+
+test "undo invariants: a stale tombstone after restore is caught by the canonical-state check" {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "abc")
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 1u64, 1u64)
+    fibrine.text.TextReplica.apply(mut r, ops)
+    let target_id: Option<fibrine.core.OpId> = Option.None
+    for op in ops {
+        match op { fibrine.text.TextOp.Delete { target } => target_id = Option.Some(target), _ => () }
+    }
+    let tid: fibrine.core.OpId = target_id ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
+    assert r.rga.tombstones.contains(tid)
+    // Simulate the bug: the char is restored but the tombstone is left behind.
+    for i in 0..r.rga.chars.len() {
+        if r.rga.chars[i].id == tid { r.rga.chars[i].deleted = false }
+    }
+    let healed: fibrine.text.Rga = fibrine.text.Rga.merge(
+        fibrine.text.Rga.duplicate(r.rga), fibrine.text.Rga.duplicate(r.rga))
+    assert healed != r.rga
+    assert !rga_undo_state_ok(r)
+}

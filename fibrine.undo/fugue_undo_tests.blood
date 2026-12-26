@@ -1,0 +1,96 @@
+namespace fibrine.undo
+
+priv fn fgu_tombstones_sorted(tombs: [fibrine.core.OpId]) -> bool {
+    for i in 1u64..tombs.len() {
+        match tombs[i - 1u64].cmp(tombs[i]) {
+            std.Ordering.Less => (),
+            _ => { return false },
+        }
+    }
+    true
+}
+
+test "undo: a fugue insert is undone and redone locally" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "hello")
+    UndoStack.record_fugue_insert(mut s, ops)
+    assert fibrine.text.FugueReplica.text(r) == "hello"
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == ""
+    assert fgu_tombstones_sorted(r.fugue.tombstones)
+    let _t2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "hello"
+    assert r.fugue.tombstones.len() == 0u64
+}
+
+test "undo: a fugue delete is undone by restoring the characters" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let _o: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abcdef")
+    let dels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, 2u64, 2u64)
+    UndoStack.record_fugue_delete(mut s, dels)
+    assert fibrine.text.FugueReplica.text(r) == "abef"
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "abcdef"
+    let _t2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "abef"
+}
+
+test "undo: fugue restore drops the tombstone and redo re-tombstones canonically" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let _ins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abc")
+    let dels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, 1u64, 1u64)
+    UndoStack.record_fugue_delete(mut s, dels)
+    // The same delete arrives as a remote op: it records a tombstone.
+    fibrine.text.FugueReplica.apply(mut r, dels)
+    let bid: Option<fibrine.core.OpId> = Option.None
+    for op in dels {
+        match op { fibrine.text.FugueOp.Delete { target } => bid = Option.Some(target), _ => () }
+    }
+    let bid_v: fibrine.core.OpId = bid ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
+    assert r.fugue.tombstones.contains(bid_v)
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "abc"
+    assert !r.fugue.tombstones.contains(bid_v)
+    assert fgu_tombstones_sorted(r.fugue.tombstones)
+    let m: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+        fibrine.text.Fugue.duplicate(r.fugue), fibrine.text.Fugue.duplicate(r.fugue))
+    assert m == r.fugue
+    let _t2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "ac"
+    assert r.fugue.tombstones.contains(bid_v)
+    assert fgu_tombstones_sorted(r.fugue.tombstones)
+    let m2: fibrine.text.Fugue = fibrine.text.Fugue.merge(
+        fibrine.text.Fugue.duplicate(r.fugue), fibrine.text.Fugue.duplicate(r.fugue))
+    assert m2 == r.fugue
+}
+
+test "undo: fugue undo preserves canonical char order" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    let _a: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "xy")
+    let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 1u64, "zw")
+    UndoStack.record_fugue_insert(mut s, ops)
+    let before: Vec<fibrine.core.OpId> = []
+    for c in r.fugue.chars { before.push(c.id) }
+    let _t: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut r)
+    let after: Vec<fibrine.core.OpId> = []
+    for c in r.fugue.chars { after.push(c.id) }
+    assert before == after
+    assert fibrine.text.FugueReplica.text(r) == "xy"
+    let _t2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut r)
+    assert fibrine.text.FugueReplica.text(r) == "xzwy"
+}
+
+test "undo: an empty fugue stack ignores undo and redo" {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let s: UndoStack = UndoStack.new()
+    assert !UndoStack.can_undo(s)
+    assert !UndoStack.can_redo(s)
+    let touched: Vec<fibrine.core.OpId> = UndoStack.undo_fugue(mut s, mut r)
+    assert touched.len() == 0u64
+    let touched2: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut r)
+    assert touched2.len() == 0u64
+}

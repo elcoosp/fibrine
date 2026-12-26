@@ -1,0 +1,130 @@
+/// fibrine.sync — wire encoding of Fugue operations.
+///
+/// One operation, little-endian:
+///
+/// ```
+/// Insert: 0x00 | id (agent u32, time u64, seq u64)
+///              | left flag u8 (0/1) [left id if 1]
+///              | right flag u8 (0/1) [right id if 1]
+///              | ch u32
+/// Delete: 0x01 | target (agent u32, time u64, seq u64)
+/// ```
+///
+/// Decoding is fully bounds-checked: every read checks the remaining length before touching the
+/// buffer, unknown tags fail with `InvalidTag`, and trailing bytes fail with `TrailingBytes`.
+namespace fibrine.sync
+
+priv fn fw_u32(b: [u8], at: u64) -> u32 fails { WireError } {
+    if at > b.len() || b.len() - at < 4u64 { fail WireError.Truncated }
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn fw_u64(b: [u8], at: u64) -> u64 fails { WireError } {
+    let lo: u64 = fw_u32(b, at)?.to_u64()
+    let hi: u64 = fw_u32(b, at + 4u64)?.to_u64()
+    lo | (hi << 32u64)
+}
+
+priv fn fw_push_opid(mut out: std.bytes.Bytes, id: fibrine.core.OpId) {
+    out.push_u32_le(id.agent)
+    out.push_u64_le(id.time)
+    out.push_u64_le(id.seq)
+}
+
+priv fn fw_read_opid(b: [u8], at: u64) -> fibrine.core.OpId fails { WireError } {
+    let agent: u32 = fw_u32(b, at)?
+    let time: u64 = fw_u64(b, at + 4u64)?
+    let seq: u64 = fw_u64(b, at + 12u64)?
+    fibrine.core.OpId.new(agent, time, seq)
+}
+
+priv fn fw_flag(b: [u8], at: u64) -> bool fails { WireError } {
+    if at >= b.len() { fail WireError.Truncated }
+    if b[at] == 0u8 { return false }
+    if b[at] == 1u8 { return true }
+    fail WireError.InvalidTag
+}
+
+/// Wire encoding of one Fugue operation (little-endian).
+pub fn encode_fugue_op(op: fibrine.text.FugueOp) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    match op {
+        fibrine.text.FugueOp.Insert { id, left, right, ch } => {
+            out.push_byte(0u8)
+            fw_push_opid(mut out, id)
+            match left {
+                Option.Some(l) => { out.push_byte(1u8); fw_push_opid(mut out, l) },
+                Option.None => out.push_byte(0u8),
+            }
+            match right {
+                Option.Some(r) => { out.push_byte(1u8); fw_push_opid(mut out, r) },
+                Option.None => out.push_byte(0u8),
+            }
+            out.push_u32_le(ch)
+        },
+        fibrine.text.FugueOp.Delete { target } => {
+            out.push_byte(1u8)
+            fw_push_opid(mut out, target)
+        },
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+/// Decode one Fugue operation, rejecting malformed frames with a typed `WireError`.
+pub fn decode_fugue_op(bytes: [u8]) -> fibrine.text.FugueOp fails { WireError } {
+    if bytes.len() < 1u64 { fail WireError.Truncated }
+    let tag: u8 = bytes[0]
+    if tag == 0u8 {
+        let id: fibrine.core.OpId = fw_read_opid(bytes, 1u64)?
+        let has_left: bool = fw_flag(bytes, 21u64)?
+        let left: Option<fibrine.core.OpId> = if has_left { Option.Some(fw_read_opid(bytes, 22u64)?) } else { Option.None }
+        let right_at: u64 = if has_left { 42u64 } else { 22u64 }
+        let has_right: bool = fw_flag(bytes, right_at)?
+        let right: Option<fibrine.core.OpId> = if has_right {
+            Option.Some(fw_read_opid(bytes, right_at + 1u64)?)
+        } else {
+            Option.None
+        }
+        let ch_at: u64 = if has_right { right_at + 21u64 } else { right_at + 1u64 }
+        let ch: u32 = fw_u32(bytes, ch_at)?
+        if ch_at + 4u64 != bytes.len() { fail WireError.TrailingBytes }
+        fibrine.text.FugueOp.Insert { id: id, left: left, right: right, ch: ch }
+    } else if tag == 1u8 {
+        let target: fibrine.core.OpId = fw_read_opid(bytes, 1u64)?
+        if 21u64 != bytes.len() { fail WireError.TrailingBytes }
+        fibrine.text.FugueOp.Delete { target: target }
+    } else {
+        fail WireError.InvalidTag
+    }
+}
+
+/// The id of a Fugue operation.
+priv fn fw_op_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
+    match op {
+        fibrine.text.FugueOp.Insert { id, .. } => id,
+        fibrine.text.FugueOp.Delete { target } => target,
+    }
+}
+
+/// Append a batch of ops to a log.
+pub fn log_ops(mut log: OpLog, ops: Vec<fibrine.text.FugueOp>) {
+    for op in ops {
+        OpLog.append(mut log, fw_op_id(op), encode_fugue_op(op))
+    }
+}
+
+/// Apply every decodable operation of a log to a replica, in log order.
+pub fn replay(mut r: fibrine.text.FugueReplica, log: OpLog) {
+    for rec in log.ops {
+        let op: Option<fibrine.text.FugueOp> = try { Option.Some(decode_fugue_op(rec.payload)?) } catch {
+            WireError.Truncated => Option.None,
+            WireError.TrailingBytes => Option.None,
+            WireError.InvalidTag => Option.None,
+            WireError.InvalidOp => Option.None,
+        }
+        match op {
+            Option.Some(o) => fibrine.text.FugueReplica.apply_op(mut r, o),
+            Option.None => (),
+        }
+    }
+}

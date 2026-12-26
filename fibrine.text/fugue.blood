@@ -176,12 +176,14 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
 }
 
 /// Integrate one node. Idempotent: a node already present only propagates its tombstone.
-/// Fast paths keep the canonical order: a repeated id leaves the order untouched, and a node
-/// anchored to the last character (the common append) goes at the end without a rebuild.
+/// Fast paths keep the canonical order: a repeated id leaves the order untouched, a node anchored
+/// to the last character (the common append) goes at the end, and a node with no left origin that
+/// targets the first character (the common prepend) goes at the front. Anything else falls back to
+/// the canonical rebuild.
 pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
     match fugue_index_of(f.chars, c.id) {
         Option.Some(i) => {
-            if c.deleted { f.chars[i].deleted = true }
+            if c.deleted || fugue_has_tombstone(f.tombstones, c.id) { f.chars[i].deleted = true }
             return
         },
         Option.None => (),
@@ -194,6 +196,29 @@ pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
     }
     if append {
         f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead })
+        return
+    }
+    let prepend: bool = match c.left {
+        Option.None => match c.right {
+            Option.Some(r) => f.chars[0u64].id == r,
+            Option.None => {
+                // A root sorts before the other roots iff its id is greatest among all nodes.
+                let max_id: fibrine.core.OpId = f.chars[0u64].id
+                for i in 1..last {
+                    if f.chars[i].id > max_id { max_id = f.chars[i].id }
+                }
+                c.id > max_id
+            },
+        },
+        Option.Some(_) => false,
+    }
+    if prepend {
+        f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead })
+        let j: u64 = f.chars.len() - 1u64
+        while j > 0u64 {
+            f.chars.swap(j, j - 1u64)
+            j -= 1u64
+        }
         return
     }
     let nodes: Vec<FugueChar> = f.chars.clone()

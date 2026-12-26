@@ -22,26 +22,36 @@ pub fn StateVector.new() -> StateVector {
     StateVector { clocks: Vec.new<AgentClock>() }
 }
 
-/// The greatest `seq` seen for `agent` (0 when none).
+/// The greatest `seq` seen for `agent` (0 when none). Clocks are sorted by agent: binary search.
 pub fn StateVector.get(sv: StateVector, agent: u32) -> u64 {
-    for c in sv.clocks {
-        if c.agent == agent { return c.seq }
+    let lo: u64 = 0u64
+    let hi: u64 = sv.clocks.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if sv.clocks[mid].agent == agent { return sv.clocks[mid].seq }
+        if sv.clocks[mid].agent < agent { lo = mid + 1u64 } else { hi = mid }
     }
     0u64
 }
 
-/// Record that `seq` of `agent` has been seen (the mark only moves forward).
+/// Record that `seq` of `agent` has been seen (the mark only moves forward). Clocks stay sorted by
+/// agent: binary search for the slot, then shift the tail right.
 pub fn StateVector.observe(mut sv: StateVector, agent: u32, seq: u64) {
-    let found: bool = false
-    for i in 0..sv.clocks.len() {
-        if sv.clocks[i].agent == agent {
-            if seq > sv.clocks[i].seq { sv.clocks[i].seq = seq }
-            found = true
+    let lo: u64 = 0u64
+    let hi: u64 = sv.clocks.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if sv.clocks[mid].agent == agent {
+            if seq > sv.clocks[mid].seq { sv.clocks[mid].seq = seq }
+            return
         }
+        if sv.clocks[mid].agent < agent { lo = mid + 1u64 } else { hi = mid }
     }
-    if !found {
-        sv.clocks.push(AgentClock { agent: agent, seq: seq })
-        sv.clocks.sort_by { a, b => a.agent.cmp(b.agent) }
+    sv.clocks.push(AgentClock { agent: agent, seq: seq })
+    let j: u64 = sv.clocks.len() - 1u64
+    while j > lo {
+        sv.clocks.swap(j, j - 1u64)
+        j -= 1u64
     }
 }
 
@@ -77,21 +87,38 @@ pub fn OpLog.new() -> OpLog {
     OpLog { ops: Vec.new<OpRecord>() }
 }
 
-/// Order two records by `(agent, seq)` — the log's canonical order, independent of OpId's
+/// Order two operation ids by `(agent, seq)` — the log's canonical order, independent of OpId's
 /// Lamport-time ordering.
-priv fn record_cmp(a: OpRecord, b: OpRecord) -> std.Ordering {
-    let by_agent: std.Ordering = a.id.agent.cmp(b.id.agent)
+priv fn opkey_cmp(a: fibrine.core.OpId, b: fibrine.core.OpId) -> std.Ordering {
+    let by_agent: std.Ordering = a.agent.cmp(b.agent)
     if by_agent != std.Ordering.Equal { return by_agent }
-    a.id.seq.cmp(b.id.seq)
+    a.seq.cmp(b.seq)
 }
 
 /// Append an operation, keeping the log sorted by `(agent, seq)` and ignoring a duplicate id.
+/// Binary search for the first record whose key is `>= id`, reject an exact id duplicate in that
+/// equal-key run, then shift the tail right and place the record at the insertion point.
 pub fn OpLog.append(mut log: OpLog, id: fibrine.core.OpId, move payload: Vec<u8>) {
-    for r in log.ops {
-        if r.id == id { return }
+    let lo: u64 = 0u64
+    let hi: u64 = log.ops.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        match opkey_cmp(log.ops[mid].id, id) {
+            std.Ordering.Less => { lo = mid + 1u64 },
+            std.Ordering.Equal => { hi = mid },
+            std.Ordering.Greater => { hi = mid },
+        }
+    }
+    while lo < log.ops.len() && opkey_cmp(log.ops[lo].id, id) == std.Ordering.Equal {
+        if log.ops[lo].id == id { return }
+        lo += 1u64
     }
     log.ops.push(OpRecord { id: id, payload: payload })
-    log.ops.sort_by { a, b => record_cmp(a, b) }
+    let j: u64 = log.ops.len() - 1u64
+    while j > lo {
+        log.ops.swap(j, j - 1u64)
+        j -= 1u64
+    }
 }
 
 /// The log's state vector.
@@ -114,16 +141,41 @@ pub fn OpLog.since(log: OpLog, remote: StateVector) -> Vec<OpRecord> {
     out
 }
 
-/// Merge two logs: the union of their operations, deduplicated by id and sorted.
+/// Merge two logs: the union of their operations, deduplicated by id and sorted. Both inputs are
+/// canonical (sorted by `(agent, seq)`), so the union is a linear two-pointer merge.
 pub fn OpLog.merge(a: OpLog, b: OpLog) -> OpLog {
-    let out: OpLog = OpLog.new()
-    for r in a.ops {
-        OpLog.append(mut out, r.id, r.payload.clone())
+    let ops: Vec<OpRecord> = []
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < a.ops.len() && j < b.ops.len() {
+        match opkey_cmp(a.ops[i].id, b.ops[j].id) {
+            std.Ordering.Less => {
+                ops.push(OpRecord { id: a.ops[i].id, payload: a.ops[i].payload.clone() })
+                i += 1u64
+            },
+            std.Ordering.Greater => {
+                ops.push(OpRecord { id: b.ops[j].id, payload: b.ops[j].payload.clone() })
+                j += 1u64
+            },
+            std.Ordering.Equal => {
+                ops.push(OpRecord { id: a.ops[i].id, payload: a.ops[i].payload.clone() })
+                if !(a.ops[i].id == b.ops[j].id) {
+                    ops.push(OpRecord { id: b.ops[j].id, payload: b.ops[j].payload.clone() })
+                }
+                i += 1u64
+                j += 1u64
+            },
+        }
     }
-    for r in b.ops {
-        OpLog.append(mut out, r.id, r.payload.clone())
+    while i < a.ops.len() {
+        ops.push(OpRecord { id: a.ops[i].id, payload: a.ops[i].payload.clone() })
+        i += 1u64
     }
-    out
+    while j < b.ops.len() {
+        ops.push(OpRecord { id: b.ops[j].id, payload: b.ops[j].payload.clone() })
+        j += 1u64
+    }
+    OpLog { ops: ops }
 }
 
 /// Every agent that has at least one operation, ascending.
@@ -145,4 +197,54 @@ pub fn OpLog.agent_ops(log: OpLog, agent: u32) -> Vec<OpRecord> {
         }
     }
     out
+}
+
+/// Deterministic 64-bit LCG (wrap-around) for the merge regression test.
+@overflow(wrap)
+priv fn sv_lcg(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Reference OpLog merge: concatenate, sort by `(agent, seq)`, drop duplicate ids.
+priv fn sv_naive_merge(a: OpLog, b: OpLog) -> OpLog {
+    let recs: Vec<OpRecord> = []
+    for r in a.ops { recs.push(OpRecord { id: r.id, payload: r.payload.clone() }) }
+    for r in b.ops { recs.push(OpRecord { id: r.id, payload: r.payload.clone() }) }
+    recs.sort_by { x, y => opkey_cmp(x.id, y.id) }
+    let out: Vec<OpRecord> = []
+    for r in recs {
+        let dup: bool = false
+        for q in out {
+            if q.id == r.id { dup = true }
+        }
+        if !dup { out.push(OpRecord { id: r.id, payload: r.payload.clone() }) }
+    }
+    OpLog { ops: out }
+}
+
+test "sync: oplog append and merge match the sorted reference (seeded random logs)" (seed: u64) {
+    let st: u64 = sv_lcg(seed + 11u64)
+    let a: OpLog = OpLog.new()
+    let b: OpLog = OpLog.new()
+    let s: u64 = st
+    for i in 0..60u64 {
+        s = sv_lcg(s)
+        let agent: u32 = ((s >> 33u64) % 4u64).to_u32()
+        let seq: u64 = (s >> 41u64) % 20u64
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, seq + 1u64, seq)
+        let payload: Vec<u8> = std.bytes.of_str("op")
+        if i % 2u64 == 0u64 {
+            OpLog.append(mut a, id, payload)
+        } else {
+            OpLog.append(mut b, id, payload)
+        }
+    }
+    let fast: OpLog = OpLog.merge(a, b)
+    assert fast == sv_naive_merge(a, b)
+    assert fast == OpLog.merge(b, a)
+    assert OpLog.merge(a, a) == a
+    assert OpLog.merge(b, b) == b
+    for i in 1..fast.ops.len() {
+        assert opkey_cmp(fast.ops[i - 1u64].id, fast.ops[i].id) != std.Ordering.Greater
+    }
 }
