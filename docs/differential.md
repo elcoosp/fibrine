@@ -6,7 +6,7 @@ produce the same plain-text result.
 
 ## Versions
 
-- Blood: 0.0.23 (`blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`)
+- Blood: 0.0.23 (`blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`); this run predates the 0.0.25 pin
 - Node: v26.15.0; npm: 11.21.3 (packages were installed with npm)
 - `yjs` 13.6.33
 - `@automerge/automerge` 3.6.0

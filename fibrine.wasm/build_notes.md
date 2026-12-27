@@ -1,6 +1,6 @@
 # fibrine.wasm build notes
 
-Toolchain: Blood 0.0.23 (`workspace.blood`), LLD 23.1.8 (installed via Homebrew `lld`).
+Toolchain: Blood 0.0.25 (`workspace.blood`), LLD 23.1.8 (installed via Homebrew `lld`).
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

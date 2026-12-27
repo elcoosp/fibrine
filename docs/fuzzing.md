@@ -1,7 +1,7 @@
 # Fuzz campaigns
 
 Date: 2026-12-26. Repository HEAD `2adf6ef` (working tree with concurrent agents), Blood
-0.0.23 (`d1b78d0b`, store vintage `ce5d0f30`), macOS arm64. All runs used the default dev
+0.0.23 (`d1b78d0b`, store vintage `ce5d0f30`), macOS arm64 (this campaign predates the 0.0.25 pin). All runs used the default dev
 engine and ran one package at a time, sequentially, to keep machine load light. Every campaign
 completed; no run was stopped early.
 

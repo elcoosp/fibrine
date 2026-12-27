@@ -7,7 +7,7 @@ The guarded floors/ceilings are in `bench/slo.toml`.
 ## Environment
 
 - Host: `mac-mini-2`, macOS arm64.
-- Toolchain: Blood 0.0.23.
+- Toolchain: Blood 0.0.23 for the ledger rows below (the workspace pin is now 0.0.25).
 - Modes: `release` (`blood run --release fibrine.obs.main`), `debug-vm`
   (`blood run fibrine.obs.main`), and `test-native` (`blood test`, native engine).
 - Workloads: `fibrine.obs` merge bench, `fibrine.text` perf tests, `fibrine.verify` proofs.
@@ -158,7 +158,7 @@ a measured value above a ceiling (or below a floor) is a gate failure.
 - `seeded` on `ubuntu-latest`: `blood pkg fetch`, then `blood test --seeds 0:200`.
 - `wasm` on `ubuntu-latest`: installs lld and builds
   `blood build fibrine.wasm.main --target wasm32-unknown-unknown --emit cdylib -o /tmp/fibrine.wasm`.
-  Blood 0.0.23 needs a `wasm-ld` matching its LLVM 23 bitcode (see
+  Blood 0.0.25 needs a `wasm-ld` matching its LLVM 23 bitcode (see
   `fibrine.wasm/build_notes.md`); the step is marked `continue-on-error` with the expected failure
   mode documented in a comment until the runner image ships a compatible `wasm-ld`.
 
