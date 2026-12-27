@@ -152,8 +152,9 @@ a measured value above a ceiling (or below a floor) is a gate failure.
 
 `.github/workflows/ci.yml` runs three jobs on Blood 0.0.23:
 
-- `check` on `ubuntu-latest` and `macos-14`: `blood pkg fetch`, `blood check`, `blood lint`,
-  `blood test`.
+- `check` on `ubuntu-latest`: `blood pkg fetch`, `blood check`, `blood lint`, `blood test`.
+  (macOS arm64 is verified locally on `mac-mini-2`; the GitHub-hosted macOS runner was
+  cancelled on every run before it started, so the matrix is Ubuntu-only.)
 - `seeded` on `ubuntu-latest`: `blood pkg fetch`, then `blood test --seeds 0:200`.
 - `wasm` on `ubuntu-latest`: installs lld and builds
   `blood build fibrine.wasm.main --target wasm32-unknown-unknown --emit cdylib -o /tmp/fibrine.wasm`.

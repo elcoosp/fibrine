@@ -189,7 +189,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 > [!IMPORTANT]
 > fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.23. No release tag has been cut yet; depend on `main`.
 
-- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (171 passing) on `ubuntu-latest` and `macos-14`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
+- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (171 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.
 - **HOL scan:** 92/100 (A), gate clear. Three accepted findings are disclosed in [`SECURITY.md`](SECURITY.md): BLAKE3 content addressing in `fibrine.store`, the `pkg/merkle` dependency in `fibrine.sync`, and the single wasm export hook in `fibrine.wasm`.
 - **Performance record:** `bench/ledger.jsonl` and [`docs/performance.md`](docs/performance.md) — `OrSet.merge` at 492 307 ops/s in release (n = 200, Mac mini arm64), Fugue append 146.7× faster at n = 1000 after the complexity pass.
