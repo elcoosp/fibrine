@@ -221,7 +221,7 @@ pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
         if x.left == Option.Some(c.id) || x.right == Option.Some(c.id) { referenced = true }
     }
     let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
-    let node: FugueChar = FugueChar { id: c.id, left: c.left, right: c.right, ch: c.ch, deleted: dead }
+    let node: FugueChar = FugueChar { id: c.id, left: c.left, right: c.right, ch: scalar_or_replacement(c.ch), deleted: dead }
     if c.id > max_id && !referenced {
         let at: Option<u64> = Option.None
         match l_idx {

@@ -1,0 +1,54 @@
+namespace fibrine.core
+
+// Edge cases: degenerate states a valid replica never produces, and the total order the merge
+// laws still keep on them.
+
+test "edge: Lww writes that share a stamp merge deterministically by value" {
+    let s: Stamp = Stamp.new(5u64, 1u32)
+    let a: Lww<u64> = Lww.new(1u64, s)
+    let b: Lww<u64> = Lww.new(2u64, s)
+    let ab: Lww<u64> = Lww.merge(a, b)
+    let ba: Lww<u64> = Lww.merge(b, a)
+    assert ab == ba
+    assert ab.value == 2u64
+    assert Lww.merge(ab, ab) == ab
+    assert Lww.merge(ab, a) == ab
+    assert Lww.merge(ab, b) == ab
+}
+
+test "edge: Lww tie-break does not override a greater stamp" {
+    let early: Lww<u64> = Lww.new(9u64, Stamp.new(4u64, 1u32))
+    let late: Lww<u64> = Lww.new(1u64, Stamp.new(5u64, 1u32))
+    assert Lww.merge(early, late) == late
+    assert Lww.merge(late, early) == late
+}
+
+test "edge: LwwMap same key, same stamp, different values merges commutatively" {
+    let s: Stamp = Stamp.new(5u64, 1u32)
+    let a: LwwMap<u64, u64> = LwwMap.new<u64, u64>()
+    let b: LwwMap<u64, u64> = LwwMap.new<u64, u64>()
+    LwwMap.put(mut a, 1u64, 10u64, s)
+    LwwMap.put(mut b, 1u64, 20u64, s)
+    let ab: LwwMap<u64, u64> = LwwMap.merge(a.clone(), b.clone())
+    let ba: LwwMap<u64, u64> = LwwMap.merge(b.clone(), a.clone())
+    assert ab == ba
+    assert LwwMap.merge(ab.clone(), ab.clone()) == ab
+    assert LwwMap.len(ab) == 1u64
+    match LwwMap.lookup(ab, 1u64) {
+        Option.Some { value } => { assert value.value == 20u64 },
+        Option.None => { assert false },
+    }
+}
+
+test "edge: OrSet same dot on two elements merges canonically" {
+    let a: OrSet<u64> = OrSet.new<u64>()
+    let b: OrSet<u64> = OrSet.new<u64>()
+    let d: Dot = Dot.new(1u32, 1u64)
+    OrSet.add(mut a, 1u64, d)
+    OrSet.add(mut b, 2u64, d)
+    let ab: OrSet<u64> = OrSet.merge(a.clone(), b.clone())
+    let ba: OrSet<u64> = OrSet.merge(b.clone(), a.clone())
+    assert ab == ba
+    assert OrSet.len(ab) == 2u64
+    assert OrSet.merge(ab.clone(), ab.clone()) == ab
+}

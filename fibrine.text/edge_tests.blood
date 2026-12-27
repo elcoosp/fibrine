@@ -1,0 +1,79 @@
+namespace fibrine.text
+
+// Edge cases: hostile remote code points, out-of-range positions, duplicate delivery.
+
+test "edge: a remote RGA op carrying a surrogate code point renders as U+FFFD" {
+    let r: TextReplica = TextReplica.new(1u32)
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 1u64, 1u64)
+    TextReplica.apply_op(mut r, TextOp.Insert { id: id, origin: Option.None, ch: 0xD800u32 })
+    assert TextReplica.len(r) == 1u64
+    assert TextReplica.text(r) == "\u{FFFD}"
+}
+
+test "edge: a remote RGA op above U+10FFFF renders as U+FFFD" {
+    let r: TextReplica = TextReplica.new(1u32)
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 1u64, 1u64)
+    TextReplica.apply_op(mut r, TextOp.Insert { id: id, origin: Option.None, ch: 0x110000u32 })
+    assert TextReplica.len(r) == 1u64
+    assert TextReplica.text(r) == "\u{FFFD}"
+}
+
+test "edge: a remote Fugue op carrying a surrogate code point renders as U+FFFD" {
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 1u64, 1u64)
+    FugueReplica.apply_op(mut r, FugueOp.Insert { id: id, left: Option.None, right: Option.None, ch: 0xD800u32 })
+    assert FugueReplica.len(r) == 1u64
+    assert FugueReplica.text(r) == "\u{FFFD}"
+}
+
+test "edge: RGA insert past the end appends and a huge delete clears the text" {
+    let r: TextReplica = TextReplica.new(1u32)
+    let _ops: Vec<TextOp> = TextReplica.insert(mut r, 0xFFFF_FFFF_FFFF_FFFFu64, "abc")
+    assert TextReplica.text(r) == "abc"
+    let del: Vec<TextOp> = TextReplica.delete(mut r, 0u64, 0xFFFF_FFFF_FFFF_FFFFu64)
+    assert del.len() == 3u64
+    assert TextReplica.len(r) == 0u64
+    assert TextReplica.text(r) == ""
+}
+
+test "edge: Fugue insert past the end appends and a huge delete clears the text" {
+    let r: FugueReplica = FugueReplica.new(1u32)
+    let _ops: Vec<FugueOp> = FugueReplica.insert(mut r, 0xFFFF_FFFF_FFFF_FFFFu64, "abc")
+    assert FugueReplica.text(r) == "abc"
+    let del: Vec<FugueOp> = FugueReplica.delete(mut r, 0u64, 0xFFFF_FFFF_FFFF_FFFFu64)
+    assert del.len() == 3u64
+    assert FugueReplica.len(r) == 0u64
+    assert FugueReplica.text(r) == ""
+}
+
+test "edge: applying the same RGA operations twice changes nothing" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "hello")
+    let b: TextReplica = TextReplica.new(2u32)
+    TextReplica.apply(mut b, ops)
+    TextReplica.apply(mut b, ops)
+    assert TextReplica.text(b) == "hello"
+    assert TextReplica.text(a) == TextReplica.text(b)
+}
+
+test "edge: applying the same Fugue operations twice changes nothing" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "hello")
+    let b: FugueReplica = FugueReplica.new(2u32)
+    FugueReplica.apply(mut b, ops)
+    FugueReplica.apply(mut b, ops)
+    assert FugueReplica.text(b) == "hello"
+    assert FugueReplica.text(a) == FugueReplica.text(b)
+}
+
+test "edge: a non-scalar code point converges to the same U+FFFD on every replica" {
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(3u32, 7u64, 1u64)
+    let r: TextReplica = TextReplica.new(1u32)
+    let s: TextReplica = TextReplica.new(2u32)
+    TextReplica.apply_op(mut r, TextOp.Insert { id: id, origin: Option.None, ch: 0xDFFFu32 })
+    TextReplica.apply_op(mut s, TextOp.Insert { id: id, origin: Option.None, ch: 0xDFFFu32 })
+    TextReplica.merge_from(mut r, s.rga)
+    TextReplica.merge_from(mut s, r.rga)
+    assert TextReplica.text(r) == TextReplica.text(s)
+    assert TextReplica.text(r) == "\u{FFFD}"
+}

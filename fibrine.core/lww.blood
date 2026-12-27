@@ -21,7 +21,12 @@ pub fn Lww.winner<V>(a: Lww<V>, b: Lww<V>) -> Stamp {
     if b.stamp > a.stamp { b.stamp } else { a.stamp }
 }
 
-/// Pure merge: the write with the greater stamp survives.
-pub fn Lww.merge<V: std.Clone>(a: Lww<V>, b: Lww<V>) -> Lww<V> {
-    if b.stamp > a.stamp { b.clone() } else { a.clone() }
+/// Pure merge: the write with the greater stamp survives. Two writes with the same stamp (a state
+/// no correct replica produces, since one agent's Lamport clock never repeats) are broken by the
+/// greater value, so the merge is commutative on any pair of states.
+pub fn Lww.merge<V: std.Clone + std.Ord>(a: Lww<V>, b: Lww<V>) -> Lww<V> {
+    if b.stamp > a.stamp { b.clone() }
+    else if a.stamp > b.stamp { a.clone() }
+    else if b.value > a.value { b.clone() }
+    else { a.clone() }
 }

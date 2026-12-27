@@ -61,7 +61,7 @@ pub fn LwwMap.len<K, V>(m: LwwMap<K, V>) -> u64 {
 
 /// Pure merge: per key the greater stamp wins. Output is sorted by key so the merge of two
 /// replicas holding the same writes is byte-identical.
-pub fn LwwMap.merge<K: std.Clone + std.Eq + std.Ord, V: std.Clone>(a: LwwMap<K, V>, b: LwwMap<K, V>) -> LwwMap<K, V> {
+pub fn LwwMap.merge<K: std.Clone + std.Eq + std.Ord, V: std.Clone + std.Ord>(a: LwwMap<K, V>, b: LwwMap<K, V>) -> LwwMap<K, V> {
     let keys: Vec<K> = []
     for e in a.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
     for e in b.entries { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
@@ -72,7 +72,7 @@ pub fn LwwMap.merge<K: std.Clone + std.Eq + std.Ord, V: std.Clone>(a: LwwMap<K, 
         let eb: Option<MapEntry<K, V>> = LwwMap.lookup(b, k)
         match (ea, eb) {
             (Option.Some(x), Option.Some(y)) => {
-                if y.stamp > x.stamp {
+                if y.stamp > x.stamp || (y.stamp == x.stamp && y.value > x.value) {
                     out.push(MapEntry { key: k.clone(), value: y.value, stamp: y.stamp })
                 } else {
                     out.push(MapEntry { key: k.clone(), value: x.value, stamp: x.stamp })

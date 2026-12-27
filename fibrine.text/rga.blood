@@ -124,6 +124,7 @@ priv fn canonical(mut nodes: Vec<RgaChar>, tombstones: [fibrine.core.OpId]) -> V
 /// fold, so no later sibling can be skipped and it lands directly after its origin (or at the
 /// front when its origin is absent). Anything else falls back to the canonical rebuild.
 pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
+    let ch: u32 = scalar_or_replacement(c.ch)
     match index_of(r.chars, c.id) {
         Option.Some(i) => {
             if c.deleted || has_tombstone(r.tombstones, c.id) { r.chars[i].deleted = true }
@@ -134,7 +135,7 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
     let dead: bool = c.deleted || has_tombstone(r.tombstones, c.id)
     let n: u64 = r.chars.len()
     if n == 0u64 {
-        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: c.ch, deleted: dead })
+        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
         return
     }
     let max_id: fibrine.core.OpId = r.chars[0u64].id
@@ -149,7 +150,7 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
             },
             Option.None => 0u64,
         }
-        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: c.ch, deleted: dead })
+        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
         let j: u64 = r.chars.len() - 1u64
         while j > at {
             r.chars.swap(j, j - 1u64)

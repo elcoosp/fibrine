@@ -1,0 +1,18 @@
+namespace fibrine.text
+
+/// U+FFFD REPLACEMENT CHARACTER, the code point stored for an op that carries a non-scalar value.
+const REPLACEMENT: u32 = 0xFFFDu32
+
+/// Whether `cp` is a Unicode scalar value: at most U+10FFFF and outside the surrogate range.
+pub fn is_scalar(cp: u32) -> bool {
+    if cp > 0x10FFFFu32 { return false }
+    if cp >= 0xD800u32 && cp <= 0xDFFFu32 { return false }
+    true
+}
+
+/// The code point a replica stores for a remote one: valid scalar values pass through, anything
+/// else (a surrogate or a value above U+10FFFF) becomes U+FFFD, so the merged text is always
+/// valid UTF-8 and every replica stores the same code point.
+pub fn scalar_or_replacement(cp: u32) -> u32 {
+    if is_scalar(cp) { cp } else { REPLACEMENT }
+}
