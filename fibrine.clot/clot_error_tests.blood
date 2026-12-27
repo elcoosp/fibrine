@@ -1,0 +1,10 @@
+namespace fibrine.clot
+
+test "thrombin: clot Error interpolates the field name" {
+    let e: Error = Error.OutOfRange { field: "lamport" }
+    assert e.code() == "FICL-001"
+    let compact: str = thrombin.render(e, thrombin.Handler.Compact)
+    assert compact.contains("lamport")
+    let json: str = thrombin.render(e, thrombin.Handler.Json)
+    assert json.contains("FICL-001")
+}

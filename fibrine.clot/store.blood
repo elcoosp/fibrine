@@ -21,8 +21,11 @@ pub struct OpRow {
 }
 
 /// What `fibrine.clot` refuses before touching SQLite.
+@derive(Eq, thrombin.Error)
+@thrombin.Error(code: "FICL-000")
 pub enum Error {
     /// An op-id field does not fit SQLite's signed 64-bit INTEGER.
+    @thrombin.Error(error: "{field} does not fit SQLite's signed 64-bit INTEGER", code: "FICL-001", help: "normalise the op id before persisting the log")
     OutOfRange { field: str },
 }
 

@@ -1,0 +1,10 @@
+namespace fibrine.sync
+
+test "thrombin: WireError carries stable codes and renders" {
+    let e: WireError = WireError.InvalidTag
+    assert e.code() == "FIBW-003"
+    let compact: str = thrombin.render(e, thrombin.Handler.Compact)
+    assert compact.contains("FIBW-003")
+    let truncated: str = thrombin.render(WireError.Truncated, thrombin.Handler.Compact)
+    assert truncated.contains("FIBW-001")
+}

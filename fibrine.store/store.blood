@@ -15,11 +15,16 @@
 /// byte-identical: the encoding is canonical.
 namespace fibrine.store
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, thrombin.Error)
+@thrombin.Error(code: "FIBC-000")
 pub enum StoreError {
+    @thrombin.Error(error: "not a fibrine op-log frame: bad magic", code: "FIBC-001", help: "encode the value with fibrine.store.encode_log")
     BadMagic
+    @thrombin.Error(error: "unsupported fibrine op-log format version {0}", code: "FIBC-002", help: "re-encode with the current fibrine.store codec")
     BadVersion(u8)
+    @thrombin.Error(error: "op-log frame ends before its declared length", code: "FIBC-003", help: "the value was cut short; read or resend all of it")
     Truncated
+    @thrombin.Error(error: "op-log frame carries bytes past its declared length", code: "FIBC-004", help: "pass exactly the bytes encode_log returned")
     TrailingBytes
 }
 

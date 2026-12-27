@@ -18,11 +18,16 @@
 /// payload lengths are capped before any allocation, and trailing bytes are rejected.
 namespace fibrine.sync
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, thrombin.Error)
+@thrombin.Error(code: "FIBW-000")
 pub enum WireError {
+    @thrombin.Error(error: "wire frame ends before the field it declares", code: "FIBW-001", help: "read the whole frame or resend it")
     Truncated
+    @thrombin.Error(error: "wire frame carries bytes after its last field", code: "FIBW-002", help: "pass exactly the bytes encode_sync_message returned")
     TrailingBytes
+    @thrombin.Error(error: "unknown wire frame tag", code: "FIBW-003", help: "the sender and receiver disagree on the wire format version")
     InvalidTag
+    @thrombin.Error(error: "wire frame carries an operation that violates the log invariants", code: "FIBW-004", help: "drop the frame and resend the operation from its log")
     InvalidOp
 }
 

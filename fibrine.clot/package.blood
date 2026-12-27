@@ -12,5 +12,6 @@ Package {
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
         Dep { name: "spatter", source: .Git { url: "https://github.com/rvcas/spatter", rev: "b8f8e0887ccedbe675e6743bdd0e703091c1d7c8" }, caps: [.Clock] }
+        Dep { name: "thrombin", source: .Git { url: "https://github.com/elcoosp/thrombin.git", tag: "v0.1.0", path: "thrombin" } }
     ]
 }

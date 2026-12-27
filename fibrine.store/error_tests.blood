@@ -1,0 +1,18 @@
+namespace fibrine.store
+
+test "thrombin: StoreError carries a code, a help line and renders compact and JSON" {
+    let e: StoreError = StoreError.BadMagic
+    assert e.code() == "FIBC-001"
+    assert e.help().len() > 0u64
+    let compact: str = thrombin.render(e, thrombin.Handler.Compact)
+    assert compact.contains("FIBC-001")
+    let json: str = thrombin.render(e, thrombin.Handler.Json)
+    assert json.contains("FIBC-001")
+}
+
+test "thrombin: StoreError.BadVersion interpolates its version field" {
+    let e: StoreError = StoreError.BadVersion(7u8)
+    assert e.code() == "FIBC-002"
+    let compact: str = thrombin.render(e, thrombin.Handler.Compact)
+    assert compact.contains("7")
+}

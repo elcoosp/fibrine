@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "fibrine.core" }
         Dep { name: "merkle", source: .Blood }
+        Dep { name: "thrombin", source: .Git { url: "https://github.com/elcoosp/thrombin.git", tag: "v0.1.0", path: "thrombin" } }
     ]
     test_deps: [
         Dep { name: "fibrine.text" }
