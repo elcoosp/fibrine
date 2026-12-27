@@ -36,8 +36,10 @@ ranks it against the committed baseline in `fibrine.fuzz/ledger/` with
 The gate is part of `blood test`, so the CI `check` job runs it on every push.
 
 Longer campaigns use the same targets; raise `max_execs` in `fibrine.fuzz/coag_gate_tests.blood`
-(or write your own `coag.campaign.run<Target>` call) — 8192 executions at 8 workers take a few
-seconds on the tape-only targets.
+(or write your own `coag.campaign.run<Target>` call). On 2026-12-27 the six targets ran at 4096
+executions for three seed sets (42–47, 1042–1047 and 2042–2047): 73 728 executions, zero
+failures. The largest tested bound is 4096 per target inside the 30 s per-test budget; 16384
+times out on the store and sync targets.
 
 ## What the campaigns found
 
