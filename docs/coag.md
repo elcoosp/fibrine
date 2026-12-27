@@ -1,9 +1,12 @@
 # Fuzzing with coag
 
 `fibrine.fuzz` drives [coag](https://github.com/elcoosp/coag), the campaign engine for Blood's
-property-testing stack, over the library's merge laws and codecs. The dependency is a pinned
-GitHub checkout in `fibrine.fuzz/package.blood` (`coag.*` subpackages at one commit SHA, the
-`package.lock` entry pins the fetched bytes); nothing is vendored or local.
+property-testing stack, over the library's merge laws and codecs. The dependency is pinned at
+coag `v0.1.0` (`e28edde633ad3c5d0a9d3be6935238d61d4732cf`) as a GitHub git dependency in
+`fibrine.fuzz/package.blood`; `package.lock` pins the fetched bytes. Nothing is vendored or
+local. Three direct deps (`coag.campaign`, `coag.corpus`, `coag.report`) plus one workspace
+`Grant` (`coag.campaign → coag.fit`, `.Fs`) are declared; `verify` is a direct dep because the
+targets name `verify.FailureId`.
 
 ## Campaigns
 
@@ -48,14 +51,14 @@ times out on the store and sync targets.
   can share an `(agent, seq)` key, and `OpLog` orders and dedupes by that key. Real replicas
   agree on one author's sequence numbers, so the harness now uses disjoint seq ranges for
   independent logs. Reported to COAG-1 as a fuzz-harness hazard.
-- coag 0.0.1 subpackage manifests declared `caps: []` while `coag.campaign.run` needs
-  `.Clock`, `.Env`, `.Fs` and `.Scheduler`, so an external consumer could not grant them
-  (`blood check`: "coag.campaign exceeds its package.blood edge"). Fixed upstream at
-  `9dfef5af` ("packaging: declare per-package caps so external consumers can grant them"), the
-  SHA pinned here.
-- Two `blood pkg add --path` calls (`coag.campaign`, `coag.sched`) plus `coag.gram` are enough at
-  the command line; the manifest lists the subpackages it names directly so every edge is
-  explicit.
+- coag subpackage manifests declared `caps: []` while `coag.campaign.run` needs `.Clock`,
+  `.Env`, `.Fs` and `.Scheduler`, so an external consumer could not grant them (`blood check`:
+  "coag.campaign exceeds its package.blood edge"). Fixed upstream in coag `v0.1.0`
+  (elcoosp/coag#2, #3): the per-subpackage caps are declared and the grants are documented in
+  coag's `docs/consuming.md`.
+- A campaign harness reaches `coag.campaign` (and its corpus/cov/fit/report deps) in one
+  `blood pkg add`; naming `coag.corpus.EdgeBucket` or `coag.report.Verdict` in the harness
+  additionally needs those two as direct deps, which is what `fibrine.fuzz/package.blood` does.
 
 ## Files
 
