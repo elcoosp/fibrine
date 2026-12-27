@@ -14,9 +14,9 @@
   "license": "MIT OR Apache-2.0",
   "blood": {
     "testedVersions": [
-      "0.0.23"
+      "0.0.25"
     ],
-    "notes": "Tested against Blood 0.0.23, the toolchain pinned in workspace.blood. Blood is pre-alpha and makes no compatibility promise before 1.0."
+    "notes": "Tested against Blood 0.0.25, the toolchain pinned in workspace.blood. Blood is pre-alpha and makes no compatibility promise before 1.0."
   },
   "platforms": [
     "linux",
@@ -41,7 +41,7 @@
     }
   ],
   "usage": {
-    "summary": "Clone the repository, run the workspace gates with the Blood 0.0.23 toolchain, or run the full-stack collaborative-document example.",
+    "summary": "Clone the repository, run the workspace gates with the Blood 0.0.25 toolchain, or run the full-stack collaborative-document example.",
     "commands": [
       {
         "label": "Clone the repository",

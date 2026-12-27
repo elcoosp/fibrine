@@ -150,7 +150,7 @@ a measured value above a ceiling (or below a floor) is a gate failure.
 
 ## CI coverage
 
-`.github/workflows/ci.yml` runs three jobs on Blood 0.0.23:
+`.github/workflows/ci.yml` runs three jobs on Blood 0.0.25:
 
 - `check` on `ubuntu-latest`: `blood pkg fetch`, `blood check`, `blood lint`, `blood test`.
   (macOS arm64 is verified locally on `mac-mini-2`; the GitHub-hosted macOS runner was

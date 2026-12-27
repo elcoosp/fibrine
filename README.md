@@ -2,12 +2,12 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 171 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.23.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 171 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.25.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-b01832?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
-    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.23-b01832?style=flat-square" alt="Blood toolchain 0.0.23"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.25-b01832?style=flat-square" alt="Blood toolchain 0.0.25"/></a>
     <a href="fibrine.verify"><img src="https://img.shields.io/badge/convergence-Proof.Proved-b01832?style=flat-square" alt="Convergence models return Proof.Proved"/></a>
   </p>
   <p>
@@ -22,7 +22,7 @@
 
 ## Quickstart
 
-Requires [Blood](https://github.com/anomalyco/blood) 0.0.23 (Linux or macOS).
+Requires [Blood](https://github.com/anomalyco/blood) 0.0.25 (Linux or macOS).
 
 ```bash
 git clone https://github.com/elcoosp/fibrine
@@ -187,7 +187,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 ## Status
 
 > [!IMPORTANT]
-> fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.23. No release tag has been cut yet; depend on `main`.
+> fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.25. No release tag has been cut yet; depend on `main`.
 
 - **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (171 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.

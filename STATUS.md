@@ -1,7 +1,7 @@
 ---
 version: "0.1.0"
 updated: "2026-12-26"
-toolchain: "0.0.23"
+toolchain: "0.0.25"
 ---
 
 # fibrine — status (ratchet)
@@ -81,6 +81,8 @@ root cause is fixed and the proof re-runs.
 - 2026-12-26 — wave 4: Merkle inclusion proofs (`fibrine.sync/audit.blood`), full-stack `examples/collab-doc` + `docs/quickstart.md`, long fuzz campaign (`docs/fuzzing.md`, 114 000 cases), CI seeded + wasm jobs, `docs/performance.md`.
 
 - 2026-12-26 — wave 5: Snappy compressed op-log codec, 5-replica chaos + sync byte ledger, README/CONTRIBUTING polish (awesome-blood PR #60 still open, no HOL badge yet), Fugue mid-document insert 6.7× faster.
+
+- 2026-12-27 — toolchain 0.0.25: pin raised from 0.0.23, lock refreshed (`blood pkg update`), no source migration needed (rewrite reported 0 files); `blood check`, `blood lint` 0 findings, `blood test` 171 passed, wasm cdylib builds (53 669 B).
 
 ## Handoff log
 
