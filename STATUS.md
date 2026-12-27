@@ -88,6 +88,8 @@ root cause is fixed and the proof re-runs.
 
 - 2026-12-27 — hardening: non-scalar remote code points become U+FFFD in RGA/Fugue; equal-stamp ties break on value in Lww/LwwMap; OrSet merge sorts by (dot, element); edge tests for extreme positions, huge deletes, duplicate delivery; `blood test` 189 passed.
 
+- 2026-12-27 — fibrine.clot: SQLite OpLog store through clot v0.15.0 (OpRow entity, tables()/install_schema(), save_log/load_log, 5 tests); `blood check` ok, `blood lint` 0, `blood test` 194 passed.
+
 ## Handoff log
 
 - 2026-12-25 — W0 + W1: workspace, core CRDTs, six `Proof.Proved` convergence proofs.

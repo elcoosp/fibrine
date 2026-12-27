@@ -1,0 +1,64 @@
+namespace fibrine.clot
+
+priv fn mk_log(salt: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    for i in 0..6u64 {
+        let agent: u32 = (1u64 + ((salt + i) % 3u64)).to_u32()
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, i + salt, i + 1u64)
+        let payload: Vec<u8> = std.bytes.of_str("op-${salt}-${i}")
+        fibrine.sync.OpLog.append(mut log, id, payload)
+    }
+    log
+}
+
+test "clot: an op log round-trips through SQLite and stays canonical" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let log: fibrine.sync.OpLog = mk_log(1u64)
+        save_log("doc-1", log)?
+        let back: fibrine.sync.OpLog = load_log("doc-1")?
+        assert back == log
+        assert fibrine.store.encode_log(back) == fibrine.store.encode_log(log)
+    }
+}
+
+test "clot: two log keys are kept apart and an empty log replaces the previous rows" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        save_log("doc-1", mk_log(2u64))?
+        save_log("doc-2", mk_log(3u64))?
+        let first: fibrine.sync.OpLog = load_log("doc-1")?
+        let second: fibrine.sync.OpLog = load_log("doc-2")?
+        assert first == mk_log(2u64)
+        assert second == mk_log(3u64)
+        assert first != second
+        save_log("doc-1", fibrine.sync.OpLog.new())?
+        assert fibrine.sync.OpLog.agents(load_log("doc-1")?).len() == 0u64
+        assert load_log("doc-2")? == second
+    }
+}
+
+test "clot: loading an unknown key is an empty log" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let none: fibrine.sync.OpLog = load_log("missing")?
+        assert none.ops.len() == 0u64
+    }
+}
+
+test "clot: saving the same log twice is idempotent" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let log: fibrine.sync.OpLog = mk_log(4u64)
+        save_log("doc-1", log)?
+        save_log("doc-1", log)?
+        assert load_log("doc-1")? == log
+    }
+}
+
+test "clot: a payload with all 256 byte values round-trips" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+        let payload: Vec<u8> = []
+        for i in 0..256u64 { payload.push(i.to_u8()) }
+        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 1u64, 1u64), payload)
+        save_log("bytes", log)?
+        assert load_log("bytes")? == log
+    }
+}

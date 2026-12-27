@@ -1,0 +1,16 @@
+/// fibrine.clot — persists fibrine operation logs through clot on SQLite.
+Package {
+    name: "fibrine.clot"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.sync" }
+        Dep { name: "fibrine.store" }
+        Dep { name: "clot", source: .Git { url: "https://github.com/elcoosp/clot.git", tag: "v0.15.0", path: "pkg/clot" }, caps: [.Clock, .Env, .Fs] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "spatter", source: .Git { url: "https://github.com/rvcas/spatter", rev: "b8f8e0887ccedbe675e6743bdd0e703091c1d7c8" }, caps: [.Clock] }
+    ]
+}

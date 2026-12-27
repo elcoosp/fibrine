@@ -1,0 +1,86 @@
+namespace fibrine.clot
+
+/// One persisted operation row: the identity of an op-log record and its payload.
+@derive(spatter.sqlite.Table, clot.Entity, Eq, Show)
+@spatter.sqlite.Table(name: "fibrine_ops", strict: true)
+@clot.Entity(timestamps: true, version: true)
+pub struct OpRow {
+    @spatter.sqlite.Table(pk: true, auto_increment: true)
+    pub id: i64,
+    pub log_key: str,
+    pub agent: i64,
+    pub lamport: i64,
+    pub seq: i64,
+    pub payload: Vec<u8>,
+    @spatter.sqlite.Table(default_sql: "0")
+    pub created_at: i64,
+    @spatter.sqlite.Table(default_sql: "0")
+    pub updated_at: i64,
+    @spatter.sqlite.Table(default_sql: "0")
+    pub version: i64,
+}
+
+/// What `fibrine.clot` refuses before touching SQLite.
+pub enum Error {
+    /// An op-id field does not fit SQLite's signed 64-bit INTEGER.
+    OutOfRange { field: str },
+}
+
+/// Largest value a SQLite INTEGER can hold.
+const I64_MAX: u64 = 9_223_372_036_854_775_807u64
+
+/// The schema `fibrine.clot` installs: one table, one row per op-log record.
+pub fn tables() -> Vec<clot.Table> {
+    let list: Vec<clot.Table> = [
+        clot.Table { name: "fibrine_ops", create_sql: clot.TableDef.create_sql<OpRow>().clone() },
+    ]
+    list
+}
+
+/// Install the schema (idempotent: `CREATE TABLE IF NOT EXISTS`).
+pub fn install_schema() -> () needs { sql.Db } fails { sql.Error } {
+    sql.exec_script(tables()[0u64].create_sql)?
+}
+
+/// Replace the persisted log under `log_key` with `log`, in one transaction: a refused row or a
+/// failed write leaves the previous log intact.
+pub fn save_log(log_key: str, log: fibrine.sync.OpLog)
+    -> () needs { sql.Db } fails { sql.Error, Error } {
+    install_schema()?
+    let rows: Vec<OpRow.ClotNew> = []
+    for record in log.ops {
+        if record.id.time > I64_MAX { fail Error.OutOfRange { field: "lamport" } }
+        if record.id.seq > I64_MAX { fail Error.OutOfRange { field: "seq" } }
+        rows.push(OpRow.ClotNew {
+            log_key: log_key.clone(),
+            agent: record.id.agent.to_i64(),
+            lamport: record.id.time.to_i64(),
+            seq: record.id.seq.to_i64(),
+            payload: record.payload.clone(),
+        })
+    }
+    let old: Vec<OpRow> = OpRow.query().filter(OpRow.cols().log_key.eq(log_key.clone())).all()?
+    sql.tx() { tx =>
+        for r in old {
+            OpRow.destroy_in(tx, r.id)?
+        }
+        if rows.len() > 0u64 {
+            let _ = OpRow.create_many_in(tx, rows)?
+        }
+    }?
+}
+
+/// Read the persisted log under `log_key`, in op-log canonical order.
+pub fn load_log(log_key: str) -> fibrine.sync.OpLog needs { sql.Db } fails { sql.Error } {
+    install_schema()?
+    let rows: Vec<OpRow> = OpRow.query()
+        .filter(OpRow.cols().log_key.eq(log_key))
+        .order(OpRow.cols().agent.asc())
+        .order(OpRow.cols().seq.asc())
+        .all()?
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    for r in rows {
+        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(r.agent.to_u32(), r.lamport.to_u64(), r.seq.to_u64()), r.payload.clone())
+    }
+    log
+}
