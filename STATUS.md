@@ -84,6 +84,8 @@ root cause is fixed and the proof re-runs.
 
 - 2026-12-27 — toolchain 0.0.25: pin raised from 0.0.23, lock refreshed (`blood pkg update`), no source migration needed (rewrite reported 0 files); `blood check`, `blood lint` 0 findings, `blood test` 171 passed, wasm cdylib builds (53 669 B).
 
+- 2026-12-27 — coag dogfood: `fibrine.fuzz` pins `coag.*` from GitHub (9dfef5af) and runs six campaigns (OrSet and LwwMap merge laws, RGA/Fugue shuffled delivery, store/Snappy round-trip, Merkle sync) at 512 execs with a coverage ratchet against `fibrine.fuzz/ledger/`; `blood check` ok, `blood lint` 0, `blood test` 177 passed.
+
 ## Handoff log
 
 - 2026-12-25 — W0 + W1: workspace, core CRDTs, six `Proof.Proved` convergence proofs.

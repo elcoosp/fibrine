@@ -48,3 +48,5 @@ blood test
 # the proofs alone (six models):
 blood test -k 'convergence proof' fibrine.verify
 ```
+
+| coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync; each gate run ratchets coverage against the committed ledger | `fibrine.fuzz` tests + `fibrine.fuzz/ledger/*.jsonl` | tested |

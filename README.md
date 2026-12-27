@@ -2,7 +2,7 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 171 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.25.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 177 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.25.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
@@ -174,6 +174,16 @@ typed errors.
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
 | `fibrine.obs` | deterministic merge workload and throughput bench |
 | `fibrine.wasm` | wasm32 cdylib plus a self-contained `demo.html` |
+| `fibrine.fuzz` | coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync |
+
+## Fuzzing
+
+Property campaigns run on [coag](https://github.com/elcoosp/coag), pinned by commit in
+`fibrine.fuzz/package.blood`. Six `coag.campaign.Target` implementations draw their whole input
+from the trial tape: OrSet merge laws, LWW-map merge laws, RGA and Fugue convergence under random
+delivery, the columnar and Snappy store round-trips, and Merkle range sync. `blood test
+fibrine.fuzz` runs each at 512 executions and ratchets coverage against the committed ledgers in
+`fibrine.fuzz/ledger/`; [`docs/coag.md`](docs/coag.md) covers the targets and longer runs.
 
 ## Compared to alternatives
 
@@ -189,7 +199,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 > [!IMPORTANT]
 > fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.25. No release tag has been cut yet; depend on `main`.
 
-- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (171 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
+- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (177 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.
 - **HOL scan:** 92/100 (A), gate clear. Three accepted findings are disclosed in [`SECURITY.md`](SECURITY.md): BLAKE3 content addressing in `fibrine.store`, the `pkg/merkle` dependency in `fibrine.sync`, and the single wasm export hook in `fibrine.wasm`.
 - **Performance record:** `bench/ledger.jsonl` and [`docs/performance.md`](docs/performance.md) — `OrSet.merge` at 492 307 ops/s in release (n = 200, Mac mini arm64), Fugue append 146.7× faster at n = 1000 after the complexity pass.
@@ -205,6 +215,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 | [`ROADMAP.md`](ROADMAP.md) | waves W0–W8 and their gates |
 | [`docs/differential.md`](docs/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
 | [`docs/fuzzing.md`](docs/fuzzing.md) | 34 seeded suites, 114 000 cases, 0 failures |
+| [`docs/coag.md`](docs/coag.md) | coag targets, gate campaigns, coverage ratchet |
 | [`docs/performance.md`](docs/performance.md) | bench ledger, throughput and SLO ceilings |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | the five commands, the rules, how to add a CRDT |
 | [`SECURITY.md`](SECURITY.md) | private reporting, supported line, trust boundary |

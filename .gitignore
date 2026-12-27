@@ -1,3 +1,4 @@
 .blood/
 .DS_Store
 *.swp
+.coag/

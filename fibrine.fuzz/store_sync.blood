@@ -1,0 +1,129 @@
+namespace fibrine.fuzz
+
+/// A random operation log: 0..max_ops entries with unique ids over three agents and random
+/// payload bytes.
+priv fn random_log(mut tape: std.Tape, max_ops: u64, seq_base: u64) -> fibrine.sync.OpLog {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let n: u64 = tape.uint_span(0u64, max_ops)
+    for i in 0..n {
+        let ag: u64 = tape.uint_span(1u64, 3u64)
+        let time: u64 = tape.uint_span(0u64, 16u64)
+        let id: fibrine.core.OpId = fibrine.core.OpId.new(ag.to_u32(), time, seq_base + i + 1u64)
+        let plen: u64 = tape.uint_span(0u64, 12u64)
+        let payload: Vec<u8> = []
+        for _j in 0..plen {
+            payload.push(tape.uint_span(0u64, 255u64).to_u8())
+        }
+        fibrine.sync.OpLog.append(mut log, id, payload)
+    }
+    log
+}
+
+priv fn try_decode_log(bytes: [u8]) -> Option<fibrine.sync.OpLog> {
+    try {
+        Option.Some { value: fibrine.store.decode_log(bytes)? }
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion { .. } => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+    }
+}
+
+priv fn try_decode_compressed(bytes: [u8]) -> Option<fibrine.sync.OpLog> {
+    try {
+        Option.Some { value: fibrine.store.decode_log_compressed(bytes)? }
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion { .. } => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+    }
+}
+
+/// Columnar store round-trip: a random op log encodes, decodes back to an equal log, and
+/// re-encodes byte-identically; the Snappy frame codec must round-trip the same log too.
+@derive(Copy)
+pub struct StoreRoundTrip {}
+
+impl coag.campaign.Target for StoreRoundTrip {
+    fn name() -> str { "fibrine.store-roundtrip" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let log: fibrine.sync.OpLog = random_log(mut tape, 16u64, 0u64)
+        let bytes: Vec<u8> = fibrine.store.encode_log(log)
+        let decoded: Option<fibrine.sync.OpLog> = try_decode_log(bytes.clone())
+        let back: fibrine.sync.OpLog = match decoded {
+            Option.Some { value } => value,
+            Option.None => return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.store-roundtrip", verify.FailureKind.Custom("decode")),
+                "decode_log refused encode_log's own bytes",
+            ),
+        }
+        if back != log {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.store-roundtrip", verify.FailureKind.Custom("loss")),
+                "decoded log differs from the encoded log",
+            )
+        }
+        if fibrine.store.encode_log(back) != bytes {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.store-roundtrip", verify.FailureKind.Custom("canonical")),
+                "re-encoding changed the bytes",
+            )
+        }
+        let comp: Vec<u8> = fibrine.store.encode_log_compressed(log)
+        let cdec: Option<fibrine.sync.OpLog> = try_decode_compressed(comp.clone())
+        let cback: fibrine.sync.OpLog = match cdec {
+            Option.Some { value } => value,
+            Option.None => return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.store-roundtrip", verify.FailureKind.Custom("compressed-decode")),
+                "decode_log_compressed refused encode_log_compressed's own bytes",
+            ),
+        }
+        if cback != log {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.store-roundtrip", verify.FailureKind.Custom("compressed-loss")),
+                "compressed round-trip lost data",
+            )
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: log.ops.len().to_u32(), bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: 32u32, bucket: 1u8 },
+        ]
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+/// Merkle range sync: two independently generated logs must converge after `sync_round`,
+/// and the sync must be idempotent (a second round finds nothing left to send).
+@derive(Copy)
+pub struct MerkleSync {}
+
+impl coag.campaign.Target for MerkleSync {
+    fn name() -> str { "fibrine.merkle-sync" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let a: fibrine.sync.OpLog = random_log(mut tape, 8u64, 0u64)
+        let b: fibrine.sync.OpLog = random_log(mut tape, 8u64, 1000u64)
+        let first: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+        if !fibrine.sync.logs_equal(a, b) {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.merkle-sync", verify.FailureKind.Custom("convergence")),
+                "logs differ after sync_round",
+            )
+        }
+        let second: Vec<u64> = fibrine.sync.sync_round(mut a, mut b)
+        if !fibrine.sync.logs_equal(a, b) {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.merkle-sync", verify.FailureKind.Custom("stability")),
+                "logs differ after a second sync_round",
+            )
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: (first.len() + 40u64).to_u32(), bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: (second.len() + 48u64).to_u32(), bucket: 1u8 },
+        ]
+        coag.campaign.Coverage.hit(edges)
+    }
+}

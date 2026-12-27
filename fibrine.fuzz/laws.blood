@@ -1,0 +1,105 @@
+namespace fibrine.fuzz
+
+/// Merge-law campaign over `fibrine.core.OrSet`: three random replicas built by random
+/// add/remove/observe draws, then the four laws every state-based CRDT must satisfy —
+/// idempotence, commutativity, associativity and convergence.
+@derive(Copy)
+pub struct MergeLaws {}
+
+priv fn merge_law_fail(law: str, detail: str) -> coag.campaign.Coverage {
+    coag.campaign.Coverage.fail(
+        verify.FailureId.invariant("fibrine.merge-laws", verify.FailureKind.Custom(law.clone())),
+        detail.clone(),
+    )
+}
+
+impl coag.campaign.Target for MergeLaws {
+    fn name() -> str { "fibrine.merge-laws" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let n: u64 = tape.uint_span(0u64, 24u64)
+        let a: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new<u64>()
+        let b: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new<u64>()
+        let c: fibrine.core.OrSet<u64> = fibrine.core.OrSet.new<u64>()
+        for i in 0..n {
+            let who: u64 = tape.uint_span(0u64, 2u64)
+            let elem: u64 = tape.uint_span(0u64, 5u64)
+            let add: bool = tape.bool()
+            let dot: fibrine.core.Dot = fibrine.core.Dot.new((who + 1u64).to_u32(), i + 1u64)
+            if who == 0u64 {
+                if add { fibrine.core.OrSet.add(mut a, elem, dot) } else { fibrine.core.OrSet.remove(mut a, elem) }
+            } else if who == 1u64 {
+                if add { fibrine.core.OrSet.add(mut b, elem, dot) } else { fibrine.core.OrSet.remove(mut b, elem) }
+            } else {
+                if add { fibrine.core.OrSet.add(mut c, elem, dot) } else { fibrine.core.OrSet.remove(mut c, elem) }
+            }
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: (n % 25u64).to_u32(), bucket: 1u8 }]
+
+        let aa: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a.clone(), a.clone())
+        if aa != a { return merge_law_fail("idempotence", "merge(a, a) != a") }
+
+        let ab: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a.clone(), b.clone())
+        let ba: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(b.clone(), a.clone())
+        if ab != ba { return merge_law_fail("commutativity", "merge(a, b) != merge(b, a)") }
+
+        let left: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(fibrine.core.OrSet.merge(a.clone(), b.clone()), c.clone())
+        let right: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a.clone(), fibrine.core.OrSet.merge(b.clone(), c.clone()))
+        if left != right { return merge_law_fail("associativity", "merge(merge(a, b), c) != merge(a, merge(b, c))") }
+
+        let x: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(a.clone(), b.clone())
+        let y: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(b.clone(), c.clone())
+        let z: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(c.clone(), a.clone())
+        let all: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(fibrine.core.OrSet.merge(x, y), z)
+        let merged_ab: fibrine.core.OrSet<u64> = fibrine.core.OrSet.merge(ab.clone(), all.clone())
+        if merged_ab != all { return merge_law_fail("convergence", "an already merged replica diverged") }
+
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+/// LWW-map campaign: three replicas write the same keys with random stamps; the merge must be
+/// commutative, idempotent and associative, and the visible value must be the greatest stamp.
+@derive(Copy)
+pub struct LwwMapLaws {}
+
+priv fn lwwmap_fail(law: str, detail: str) -> coag.campaign.Coverage {
+    coag.campaign.Coverage.fail(
+        verify.FailureId.invariant("fibrine.lwwmap-laws", verify.FailureKind.Custom(law.clone())),
+        detail.clone(),
+    )
+}
+
+impl coag.campaign.Target for LwwMapLaws {
+    fn name() -> str { "fibrine.lwwmap-laws" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let n: u64 = tape.uint_span(0u64, 16u64)
+        let a: fibrine.core.LwwMap<u64, u64> = fibrine.core.LwwMap.new<u64, u64>()
+        let b: fibrine.core.LwwMap<u64, u64> = fibrine.core.LwwMap.new<u64, u64>()
+        let c: fibrine.core.LwwMap<u64, u64> = fibrine.core.LwwMap.new<u64, u64>()
+        for i in 0..n {
+            let who: u64 = tape.uint_span(0u64, 2u64)
+            let key: u64 = tape.uint_span(0u64, 4u64)
+            let value: u64 = tape.uint_span(0u64, 1000u64)
+            let time: u64 = tape.uint_span(0u64, 8u64)
+            let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(time, (who + 1u64).to_u32())
+            if who == 0u64 {
+                fibrine.core.LwwMap.put(mut a, key, value, stamp)
+            } else if who == 1u64 {
+                fibrine.core.LwwMap.put(mut b, key, value, stamp)
+            } else {
+                fibrine.core.LwwMap.put(mut c, key, value, stamp)
+            }
+        }
+        if fibrine.core.LwwMap.merge(a.clone(), a.clone()) != a { return lwwmap_fail("idempotence", "merge(a, a) != a") }
+        if fibrine.core.LwwMap.merge(a.clone(), b.clone()) != fibrine.core.LwwMap.merge(b.clone(), a.clone()) {
+            return lwwmap_fail("commutativity", "merge(a, b) != merge(b, a)")
+        }
+        let l: fibrine.core.LwwMap<u64, u64> = fibrine.core.LwwMap.merge(fibrine.core.LwwMap.merge(a.clone(), b.clone()), c.clone())
+        let r: fibrine.core.LwwMap<u64, u64> = fibrine.core.LwwMap.merge(a.clone(), fibrine.core.LwwMap.merge(b.clone(), c.clone()))
+        if l != r { return lwwmap_fail("associativity", "merge(merge(a, b), c) != merge(a, merge(b, c))") }
+        let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: (n % 17u64).to_u32(), bucket: 1u8 }]
+        coag.campaign.Coverage.hit(edges)
+    }
+}

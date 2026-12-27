@@ -1,0 +1,157 @@
+namespace fibrine.fuzz
+
+/// The committed ledger under fibrine.fuzz/ledger is the ratchet baseline: the gate campaign
+/// that just ran must keep its `(edges, edge_buckets, milestones)` coverage.
+priv fn ratchet_gate(name: str) -> () needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, coag.report.Error } {
+    match coag.report.ratchet("fibrine.fuzz/ledger/${name}.jsonl", ".coag/fibrine/ledger-${name}.jsonl")? {
+        coag.report.Verdict.Pass => (),
+        coag.report.Verdict.Regress { .. } => { assert false },
+    }
+}
+
+/// Runs one coag campaign for a target with the real host services the campaign driver needs
+/// (filesystem for corpus and ledger, clock, environment, task pool). The gate campaign is
+/// deliberately small; the reference ledger under fibrine.fuzz/ledger comes from a longer run.
+test "coag gate: merge laws (OrSet) campaign finds no violation" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/merge-laws")?
+                    let run: coag.campaign.Run = coag.campaign.run<MergeLaws>(coag.campaign.Options {
+                        name: "fibrine-merge-laws",
+                        seed: 42u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/merge-laws", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-merge-laws.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("merge-laws")?
+                }
+            }
+        }
+    }
+}
+
+test "coag gate: LWW-map laws campaign finds no violation" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/lwwmap-laws")?
+                    let run: coag.campaign.Run = coag.campaign.run<LwwMapLaws>(coag.campaign.Options {
+                        name: "fibrine-lwwmap-laws",
+                        seed: 43u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/lwwmap-laws", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-lwwmap-laws.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("lwwmap-laws")?
+                }
+            }
+        }
+    }
+}
+
+test "coag gate: RGA text delivery campaign finds no convergence violation" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/text-delivery")?
+                    let run: coag.campaign.Run = coag.campaign.run<TextDelivery>(coag.campaign.Options {
+                        name: "fibrine-text-delivery",
+                        seed: 44u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/text-delivery", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-text-delivery.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("text-delivery")?
+                }
+            }
+        }
+    }
+}
+
+test "coag gate: Fugue delivery campaign finds no convergence violation" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/fugue-delivery")?
+                    let run: coag.campaign.Run = coag.campaign.run<FugueDelivery>(coag.campaign.Options {
+                        name: "fibrine-fugue-delivery",
+                        seed: 45u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/fugue-delivery", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-fugue-delivery.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("fugue-delivery")?
+                }
+            }
+        }
+    }
+}
+
+test "coag gate: store round-trip campaign finds no loss or drift" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/store-roundtrip")?
+                    let run: coag.campaign.Run = coag.campaign.run<StoreRoundTrip>(coag.campaign.Options {
+                        name: "fibrine-store-roundtrip",
+                        seed: 46u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/store-roundtrip", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-store-roundtrip.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("store-roundtrip")?
+                }
+            }
+        }
+    }
+}
+
+test "coag gate: Merkle range sync campaign finds no convergence violation" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/merkle-sync")?
+                    let run: coag.campaign.Run = coag.campaign.run<MerkleSync>(coag.campaign.Options {
+                        name: "fibrine-merkle-sync",
+                        seed: 47u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/merkle-sync", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-merkle-sync.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("merkle-sync")?
+                }
+            }
+        }
+    }
+}

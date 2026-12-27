@@ -1,0 +1,1 @@
+{"schema_version":1,"campaign":"fibrine-merkle-sync","run":"2026-12-27T19:14:20.73283Z","execs":512,"exec_per_s":21303,"edges":2,"edge_buckets":1,"milestones":0,"corpus":{"entries":3,"minimised":1,"bytes":1806},"fitness":{"mode":"fast","mean_energy":1.0448979591836736,"explore_ratio":0.7},"verdict":"Sampled","failures":[]}

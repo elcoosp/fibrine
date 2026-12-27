@@ -1,0 +1,26 @@
+/// fibrine.fuzz — coag campaigns over the fibrine property families (merge laws, text
+/// convergence under random delivery, store codec round-trip, Merkle range sync).
+Package {
+    name: "fibrine.fuzz"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.doc" }
+        Dep { name: "fibrine.sync" }
+        Dep { name: "fibrine.store" }
+        Dep { name: "fibrine.richtext" }
+        Dep { name: "verify", source: .Blood }
+    ]
+    test_deps: [
+        Dep { name: "coag.campaign", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "campaign" }, caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.corpus", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "corpus" }, caps: [.Fs] }
+        Dep { name: "coag.cov", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "cov" } }
+        Dep { name: "coag.fit", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "fit" }, caps: [.Fs] }
+        Dep { name: "coag.gram", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "gram" }, caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.report", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "report" }, caps: [.Fs] }
+        Dep { name: "coag.sched", source: .Git { url: "https://github.com/elcoosp/coag", rev: "9dfef5af57bc9e0b97fbc8104fbfd1c13f42319f", path: "sched" } }
+    ]
+}

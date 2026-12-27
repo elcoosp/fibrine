@@ -1,0 +1,130 @@
+namespace fibrine.fuzz
+
+/// One random character from the tape: ASCII letters plus a multi-byte scalar.
+priv fn text_unit(mut tape: std.Tape) -> str {
+    let k: u64 = tape.uint_span(0u64, 5u64)
+    if k == 0u64 { "a" } else if k == 1u64 { "b" } else if k == 2u64 { "c" } else if k == 3u64 { "é" } else if k == 4u64 { "中" } else { "z" }
+}
+
+/// Random delivery order of `n` indexes: Fisher-Yates driven by the tape.
+priv fn shuffled_order(mut tape: std.Tape, n: u64) -> Vec<u64> {
+    let idx: Vec<u64> = []
+    for i in 0..n { idx.push(i) }
+    for i in 0..n {
+        let j: u64 = tape.uint_span(i, if i + 1u64 < n { n - 1u64 } else { i })
+        idx.swap(i, j)
+    }
+    idx
+}
+
+/// Random RGA edits across replicas, then every op delivered in a random order to every
+/// replica: all replicas must end with the same visible text.
+@derive(Copy)
+pub struct TextDelivery {}
+
+impl coag.campaign.Target for TextDelivery {
+    fn name() -> str { "fibrine.text-delivery" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let nr: u64 = tape.uint_span(2u64, 3u64)
+        let reps: Vec<fibrine.text.TextReplica> = []
+        for i in 0..nr { reps.push(fibrine.text.TextReplica.new((i + 1u64).to_u32())) }
+        let all_ops: Vec<fibrine.text.TextOp> = []
+        let steps: u64 = tape.uint_span(4u64, 24u64)
+        for _step in 0..steps {
+            let ri: u64 = tape.uint_span(0u64, nr - 1u64)
+            let rep: fibrine.text.TextReplica = reps[ri].clone()
+            let len: u64 = fibrine.text.TextReplica.len(rep)
+            let kind: u64 = tape.uint_span(0u64, 4u64)
+            if kind < 3u64 {
+                let at: u64 = tape.uint_span(0u64, len)
+                let txt: str = text_unit(mut tape)
+                let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut rep, at, txt)
+                for o in ops { all_ops.push(o) }
+            } else if len > 0u64 {
+                let at: u64 = tape.uint_span(0u64, len - 1u64)
+                let count: u64 = tape.uint_span(0u64, 2u64)
+                let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut rep, at, count)
+                for o in ops { all_ops.push(o) }
+            }
+            reps[ri] = rep
+        }
+        let order: Vec<u64> = shuffled_order(mut tape, all_ops.len())
+        for i in 0..nr {
+            let r: fibrine.text.TextReplica = reps[i].clone()
+            for k in 0..order.len() {
+                let op: fibrine.text.TextOp = all_ops[order[k]]
+                fibrine.text.TextReplica.apply_op(mut r, op)
+            }
+            reps[i] = r
+        }
+        let want: str = fibrine.text.TextReplica.text(reps[0].clone())
+        for i in 1..nr {
+            let got: str = fibrine.text.TextReplica.text(reps[i].clone())
+            if got != want {
+                return coag.campaign.Coverage.fail(
+                    verify.FailureId.invariant("fibrine.text-delivery", verify.FailureKind.Custom("convergence")),
+                    "replica ${i} text differs after shuffled delivery",
+                )
+            }
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: steps.to_u32(), bucket: 1u8 }]
+        coag.campaign.Coverage.hit(edges)
+    }
+}
+
+/// The same property over `fibrine.text.FugueReplica`: random Fugue edits, random delivery
+/// order to every replica, all visible texts must agree.
+@derive(Copy)
+pub struct FugueDelivery {}
+
+impl coag.campaign.Target for FugueDelivery {
+    fn name() -> str { "fibrine.fugue-delivery" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let nr: u64 = tape.uint_span(2u64, 3u64)
+        let reps: Vec<fibrine.text.FugueReplica> = []
+        for i in 0..nr { reps.push(fibrine.text.FugueReplica.new((i + 1u64).to_u32())) }
+        let all_ops: Vec<fibrine.text.FugueOp> = []
+        let steps: u64 = tape.uint_span(4u64, 24u64)
+        for _step in 0..steps {
+            let ri: u64 = tape.uint_span(0u64, nr - 1u64)
+            let rep: fibrine.text.FugueReplica = reps[ri].clone()
+            let len: u64 = fibrine.text.FugueReplica.len(rep)
+            let kind: u64 = tape.uint_span(0u64, 4u64)
+            if kind < 3u64 {
+                let at: u64 = tape.uint_span(0u64, len)
+                let txt: str = text_unit(mut tape)
+                let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut rep, at, txt)
+                for o in ops { all_ops.push(o) }
+            } else if len > 0u64 {
+                let at: u64 = tape.uint_span(0u64, len - 1u64)
+                let count: u64 = tape.uint_span(0u64, 2u64)
+                let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rep, at, count)
+                for o in ops { all_ops.push(o) }
+            }
+            reps[ri] = rep
+        }
+        let order: Vec<u64> = shuffled_order(mut tape, all_ops.len())
+        for i in 0..nr {
+            let r: fibrine.text.FugueReplica = reps[i].clone()
+            for k in 0..order.len() {
+                let op: fibrine.text.FugueOp = all_ops[order[k]]
+                fibrine.text.FugueReplica.apply_op(mut r, op)
+            }
+            reps[i] = r
+        }
+        let want: str = fibrine.text.FugueReplica.text(reps[0].clone())
+        for i in 1..nr {
+            let got: str = fibrine.text.FugueReplica.text(reps[i].clone())
+            if got != want {
+                return coag.campaign.Coverage.fail(
+                    verify.FailureId.invariant("fibrine.fugue-delivery", verify.FailureKind.Custom("convergence")),
+                    "replica ${i} text differs after shuffled delivery",
+                )
+            }
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [coag.corpus.EdgeBucket { slot: steps.to_u32(), bucket: 1u8 }]
+        coag.campaign.Coverage.hit(edges)
+    }
+}

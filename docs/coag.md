@@ -1,0 +1,63 @@
+# Fuzzing with coag
+
+`fibrine.fuzz` drives [coag](https://github.com/elcoosp/coag), the campaign engine for Blood's
+property-testing stack, over the library's merge laws and codecs. The dependency is a pinned
+GitHub checkout in `fibrine.fuzz/package.blood` (`coag.*` subpackages at one commit SHA, the
+`package.lock` entry pins the fetched bytes); nothing is vendored or local.
+
+## Campaigns
+
+Six targets implement `coag.campaign.Target`, each drawing its whole input from the trial tape:
+
+| Target | Property |
+|---|---|
+| `MergeLaws` | `OrSet` merge is idempotent, commutative and associative; three merged replicas converge |
+| `LwwMapLaws` | `LwwMap` merge is idempotent, commutative and associative |
+| `TextDelivery` | RGA ops applied in a random order to every replica produce the same text |
+| `FugueDelivery` | the same delivery property over `FugueReplica` |
+| `StoreRoundTrip` | `encode_log` / `decode_log` round-trip a random op log; re-encoding is byte-identical; the Snappy frame codec round-trips too |
+| `MerkleSync` | two independent logs converge after `sync_round`, and stay equal after a second round |
+
+A failing execution returns `coag.campaign.Coverage.fail` with a `verify.FailureId`
+(`fibrine.<campaign>`, custom kind naming the broken law), so the witness shrinks to a `bt1_`
+token that replays serially like any other coag failure.
+
+## Running
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood pkg fetch
+blood test fibrine.fuzz      # gate: 512 executions per target, then the coverage ratchet
+```
+
+Each test runs its campaign at 512 executions, writes the ledger under `.coag/fibrine/`, and
+ranks it against the committed baseline in `fibrine.fuzz/ledger/` with
+`coag.report.ratchet`: a drop in `edges`, `edge_buckets` or `milestones` fails the test.
+The gate is part of `blood test`, so the CI `check` job runs it on every push.
+
+Longer campaigns use the same targets; raise `max_execs` in `fibrine.fuzz/coag_gate_tests.blood`
+(or write your own `coag.campaign.run<Target>` call) — 8192 executions at 8 workers take a few
+seconds on the tape-only targets.
+
+## What the campaigns found
+
+- The first run of the Merkle sync campaign reported a convergence failure when both logs were
+  built from the same `(agent, seq)` range with independent payloads: two different operations
+  can share an `(agent, seq)` key, and `OpLog` orders and dedupes by that key. Real replicas
+  agree on one author's sequence numbers, so the harness now uses disjoint seq ranges for
+  independent logs. Reported to COAG-1 as a fuzz-harness hazard.
+- coag 0.0.1 subpackage manifests declared `caps: []` while `coag.campaign.run` needs
+  `.Clock`, `.Env`, `.Fs` and `.Scheduler`, so an external consumer could not grant them
+  (`blood check`: "coag.campaign exceeds its package.blood edge"). Fixed upstream at
+  `9dfef5af` ("packaging: declare per-package caps so external consumers can grant them"), the
+  SHA pinned here.
+- Two `blood pkg add --path` calls (`coag.campaign`, `coag.sched`) plus `coag.gram` are enough at
+  the command line; the manifest lists the subpackages it names directly so every edge is
+  explicit.
+
+## Files
+
+- `fibrine.fuzz/package.blood` — the pinned GitHub `coag.*` dependencies and their caps.
+- `fibrine.fuzz/laws.blood`, `text_delivery.blood`, `store_sync.blood` — the targets.
+- `fibrine.fuzz/coag_gate_tests.blood` — the gate campaigns and the ratchet.
+- `fibrine.fuzz/ledger/*.jsonl` — committed baseline ledger, one row per campaign.
