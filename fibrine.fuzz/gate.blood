@@ -1,0 +1,50 @@
+namespace fibrine.fuzz
+
+// Local fuzz gate. GitHub Actions is billing-blocked for this repository, so the campaign gate
+// is a program you run on the host instead of a workflow job:
+//
+//     export PATH="$HOME/.blood/bin:$PATH"
+//     blood run fibrine.fuzz.gate
+//
+// It runs the same six `coag.campaign.Target` implementations as `blood test fibrine.fuzz`
+// (512 executions each, ledger-ratcheted), only deeper (2048), and exits non-zero on any failure.
+
+priv fn run_target<T: coag.campaign.Target>(name: str, seed: u64, execs: u64) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, coag.campaign.Error } {
+    let dir: str = ".coag/fibrine/gate-${name}"
+    std.sys.Fs.make_dir_all(dir)?
+    let run: coag.campaign.Run = coag.campaign.run<T>(coag.campaign.Options {
+        name: "fibrine-${name}",
+        seed: seed,
+        workers: 2u64,
+        max_execs: execs,
+        stop_on_failure: false,
+        corpus: coag.corpus.Options { dir: dir, max_entries: 4096u64 },
+        ledger: ".coag/fibrine/gate-ledger-${name}.jsonl",
+    })?
+    run.failures.len()
+}
+
+/// Runs the six campaigns at 2048 executions each and returns 1 if any target failed.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    let execs: u64 = 2048u64
+                    let a: u64 = run_target<MergeLaws>("merge-laws", 42u64, execs) ?? 1u64
+                    let b: u64 = run_target<LwwMapLaws>("lwwmap-laws", 43u64, execs) ?? 1u64
+                    let c: u64 = run_target<TextDelivery>("text-delivery", 44u64, execs) ?? 1u64
+                    let d: u64 = run_target<FugueDelivery>("fugue-delivery", 45u64, execs) ?? 1u64
+                    let e: u64 = run_target<StoreRoundTrip>("store-roundtrip", 46u64, execs) ?? 1u64
+                    let f: u64 = run_target<MerkleSync>("merkle-sync", 47u64, execs) ?? 1u64
+                    let failures: u64 = a + b + c + d + e + f
+                    let line: str = "fibrine fuzz gate: 6 targets x ${execs} execs, failures=${failures}\n"
+                    try {
+                        std.sys.Stdio.write_out(line)?
+                    } catch { std.sys.IoError { .. } => return 1u8 }
+                    if failures == 0u64 { 0u8 } else { 1u8 }
+                }
+            }
+        }
+    }
+}

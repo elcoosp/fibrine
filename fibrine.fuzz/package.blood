@@ -3,6 +3,7 @@
 Package {
     name: "fibrine.fuzz"
     version: "0.1.0"
+    entry: "fibrine.fuzz.main"
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [

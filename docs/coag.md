@@ -30,8 +30,14 @@ token that replays serially like any other coag failure.
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood pkg fetch
-blood test fibrine.fuzz      # gate: 512 executions per target, then the coverage ratchet
+blood test fibrine.fuzz                  # gate: 512 executions per target, then the coverage ratchet
+blood run fibrine.fuzz.main              # local fuzz gate: the six targets at 2048 executions each
 ```
+
+`blood run fibrine.fuzz.main` (`fibrine.fuzz/gate.blood`) is the local equivalent of the CI fuzz
+job: GitHub Actions is billing-blocked for this repository, so the gate is a program run on the
+host. It prints one summary line (`6 targets x 2048 execs, failures=N`) and exits non-zero on
+any failure; raise `execs` in `gate.blood` for a release-night run.
 
 Each test runs its campaign at 512 executions, writes the ledger under `.coag/fibrine/`, and
 ranks it against the committed baseline in `fibrine.fuzz/ledger/` with

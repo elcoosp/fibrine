@@ -203,7 +203,8 @@ Property campaigns run on [coag](https://github.com/elcoosp/coag), pinned by com
 from the trial tape: OrSet merge laws, LWW-map merge laws, RGA and Fugue convergence under random
 delivery, the columnar and Snappy store round-trips, and Merkle range sync. `blood test
 fibrine.fuzz` runs each at 512 executions and ratchets coverage against the committed ledgers in
-`fibrine.fuzz/ledger/`; [`docs/coag.md`](docs/coag.md) covers the targets and longer runs.
+`fibrine.fuzz/ledger/`, and `blood run fibrine.fuzz.main` runs the same six targets at 2048
+executions each as a local gate; [`docs/coag.md`](docs/coag.md) covers the targets and longer runs.
 
 ## Compared to alternatives
 
