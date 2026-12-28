@@ -94,59 +94,130 @@ priv fn push_u64_le(mut out: Vec<u8>, v: u64) {
     push_u32_le(mut out, (v >> 32u64).to_u32())
 }
 
-/// Naive encoder: canonicalise by hand, then append every column cell by cell.
+/// Naive varint writer: the smallest possible LEB128 loop, written independently of the store.
+priv fn naive_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// Naive encoder: canonicalise by hand, then append the columns agent block by agent block.
 priv fn naive_encode_log(ops: Vec<RawOp>) -> Vec<u8> {
     let canon: Vec<RawOp> = naive_canonical(ops)
     let out: Vec<u8> = []
     out.push(0x46u8)
     out.push(0x49u8)
     out.push(0x42u8)
-    out.push(0x52u8)
-    out.push(1u8)
-    push_u32_le(mut out, canon.len().to_u32())
-    for o in canon { push_u32_le(mut out, o.agent) }
-    for o in canon { push_u64_le(mut out, o.time) }
-    for o in canon { push_u64_le(mut out, o.seq) }
-    for o in canon { push_u32_le(mut out, o.payload.len().to_u32()) }
+    out.push(0x4cu8)
+    out.push(2u8)
+    let agents: Vec<u32> = []
+    for o in canon {
+        if agents.len() == 0u64 || agents[agents.len() - 1u64] != o.agent { agents.push(o.agent) }
+    }
+    naive_put_uleb(mut out, agents.len())
+    naive_put_uleb(mut out, canon.len())
+    for a in agents { naive_put_uleb(mut out, a.to_u64()) }
+    for a in agents {
+        let count: u64 = 0u64
+        for o in canon { if o.agent == a { count = count + 1u64 } }
+        naive_put_uleb(mut out, count)
+        let first_seq: bool = true
+        let prev_seq: u64 = 0u64
+        for o in canon {
+            if o.agent == a {
+                if first_seq {
+                    naive_put_uleb(mut out, o.seq)
+                    first_seq = false
+                } else {
+                    naive_put_uleb(mut out, o.seq - prev_seq)
+                }
+                prev_seq = o.seq
+            }
+        }
+        let first_time: bool = true
+        let prev_time: u64 = 0u64
+        for o in canon {
+            if o.agent == a {
+                if first_time {
+                    naive_put_uleb(mut out, o.time)
+                    first_time = false
+                } else if o.time >= prev_time {
+                    naive_put_uleb(mut out, (o.time - prev_time) << 1u64)
+                } else {
+                    naive_put_uleb(mut out, ((prev_time - o.time) << 1u64) - 1u64)
+                }
+                prev_time = o.time
+            }
+        }
+        for o in canon { if o.agent == a { naive_put_uleb(mut out, o.payload.len()) } }
+    }
     for o in canon {
         for b in o.payload { out.push(b) }
     }
     out
 }
 
-priv fn naive_rd_u32(b: Vec<u8>, at: u64) -> u32 {
-    b[at].to_u32()
-        | (b[at + 1u64].to_u32() << 8u32)
-        | (b[at + 2u64].to_u32() << 16u32)
-        | (b[at + 3u64].to_u32() << 24u32)
+/// Naive varint reader over a byte buffer, independent of the store's cursor.
+priv fn naive_take_uleb(b: Vec<u8>, mut at: Vec<u64>) -> u64 {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let done: bool = false
+    while !done {
+        let byte: u8 = b[at[0]]
+        at[0] = at[0] + 1u64
+        v = v | ((byte & 0x7fu8).to_u64() << shift)
+        if (byte & 0x80u8) == 0u8 {
+            done = true
+        } else {
+            shift = shift + 7u64
+        }
+    }
+    v
 }
 
-priv fn naive_rd_u64(b: Vec<u8>, at: u64) -> u64 {
-    let lo: u64 = naive_rd_u32(b, at).to_u64()
-    let hi: u64 = naive_rd_u32(b, at + 4u64).to_u64()
-    lo | (hi << 32u64)
-}
-
-/// Naive decoder: read the four columns cell by cell and append the operations to a log.
+/// Naive decoder: walk the agent blocks cell by cell and rebuild the log.
 priv fn naive_decode_log(bytes: Vec<u8>) -> fibrine.sync.OpLog {
-    let count: u64 = naive_rd_u32(bytes, 5u64).to_u64()
-    let agents_at: u64 = 9u64
-    let times_at: u64 = agents_at + count * 4u64
-    let seqs_at: u64 = times_at + count * 8u64
-    let lens_at: u64 = seqs_at + count * 8u64
-    let payload_at: u64 = lens_at + count * 4u64
-    let at: Vec<u64> = [payload_at]
+    let at: Vec<u64> = [5u64]
+    let agent_count: u64 = naive_take_uleb(bytes, mut at)
+    let op_count: u64 = naive_take_uleb(bytes, mut at)
+    let agents: Vec<u32> = []
+    for k in 0..agent_count { agents.push(naive_take_uleb(bytes, mut at).to_u32()) }
+    let ids: Vec<fibrine.core.OpId> = []
+    let lens: Vec<u64> = []
+    for a in agents {
+        let count: u64 = naive_take_uleb(bytes, mut at)
+        let seqs: Vec<u64> = []
+        let seq0: u64 = naive_take_uleb(bytes, mut at)
+        seqs.push(seq0)
+        for i in 1..count {
+            let d: u64 = naive_take_uleb(bytes, mut at)
+            seqs.push(seqs[seqs.len() - 1u64] + d)
+        }
+        let times: Vec<u64> = []
+        if count > 0u64 {
+            times.push(naive_take_uleb(bytes, mut at))
+            for i in 1..count {
+                let z: u64 = naive_take_uleb(bytes, mut at)
+                let prev: u64 = times[times.len() - 1u64]
+                if (z & 1u64) == 0u64 {
+                    times.push(prev + (z >> 1u64))
+                } else {
+                    times.push(prev - (z >> 1u64) - 1u64)
+                }
+            }
+        }
+        for i in 0..count { ids.push(fibrine.core.OpId.new(a, times[i], seqs[i])) }
+        for i in 0..count { lens.push(naive_take_uleb(bytes, mut at)) }
+    }
     let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
-    for i in 0..count {
-        let agent: u32 = naive_rd_u32(bytes, agents_at + i * 4u64)
-        let time: u64 = naive_rd_u64(bytes, times_at + i * 8u64)
-        let seq: u64 = naive_rd_u64(bytes, seqs_at + i * 8u64)
-        let len: u64 = naive_rd_u32(bytes, lens_at + i * 4u64).to_u64()
-        let start: u64 = at[0]
+    for i in 0..op_count {
         let payload: Vec<u8> = []
-        for j in 0..len { payload.push(bytes[start + j]) }
-        at[0] = start + len
-        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(agent, time, seq), payload)
+        for j in 0..lens[i] { payload.push(bytes[at[0] + j]) }
+        at[0] = at[0] + lens[i]
+        fibrine.sync.OpLog.append(mut log, ids[i], payload)
     }
     log
 }
@@ -161,6 +232,7 @@ priv fn store_roundtrip(ops: Vec<RawOp>) -> fibrine.sync.OpLog {
         fibrine.store.StoreError.BadMagic => fibrine.sync.OpLog.new(),
         fibrine.store.StoreError.BadVersion(_) => fibrine.sync.OpLog.new(),
         fibrine.store.StoreError.TrailingBytes => fibrine.sync.OpLog.new(),
+        fibrine.store.StoreError.Corrupt => fibrine.sync.OpLog.new(),
     }
     back
 }
@@ -209,6 +281,7 @@ test "differential: store encoding on deterministic small logs" {
             fibrine.store.StoreError.BadMagic => fibrine.sync.OpLog.new(),
             fibrine.store.StoreError.BadVersion(_) => fibrine.sync.OpLog.new(),
             fibrine.store.StoreError.TrailingBytes => fibrine.sync.OpLog.new(),
+        fibrine.store.StoreError.Corrupt => fibrine.sync.OpLog.new(),
         }
         assert back == naive_decode_log(oracle)
         assert fibrine.store.encode_log(back) == fast

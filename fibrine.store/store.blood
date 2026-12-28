@@ -1,18 +1,23 @@
-/// fibrine.store — columnar (structure-of-arrays) op-log encoding.
+/// fibrine.store — compact columnar (structure-of-arrays) op-log encoding.
 ///
-/// Layout (little-endian), one contiguous buffer:
+/// Layout (one contiguous buffer, unsigned LEB128 varints):
 ///
 /// ```
-/// "FIBR" | version u8 (1) | count u32
-/// agents   : count × u32
-/// times    : count × u64
-/// seqs     : count × u64
-/// lengths  : count × u32
-/// payloads : sum(lengths) bytes
+/// "FIBL" | version u8 (2) | agent_count uleb | op_count uleb
+/// agents   : agent_count × uleb u32, ascending
+/// per agent, in ascending agent order:
+///   count  : uleb (records from this agent)
+///   seq    : first absolute uleb, then uleb deltas (ascending by construction)
+///   time   : first absolute uleb, then zigzag uleb deltas
+///   lengths: count × uleb payload length
+/// payloads : sum(lengths) bytes, in `(agent, seq)` order
 /// ```
 ///
 /// Operations come out of `decode_log` sorted by `(agent, seq)`, so encode → decode → encode is
-/// byte-identical: the encoding is canonical.
+/// byte-identical: the encoding is canonical. The agent table and the per-column delta framing
+/// are what make it small: a 1000-operation single-agent log carries 24 bytes of framing in the
+/// flat layout and about 4 bytes here, and a multi-agent log pays 1 varint per agent instead of
+/// 4 + 8 + 8 bytes per record.
 namespace fibrine.store
 
 @derive(Copy, Eq, thrombin.Error)
@@ -26,64 +31,182 @@ pub enum StoreError {
     Truncated
     @thrombin.Error(error: "op-log frame carries bytes past its declared length", code: "FIBC-004", help: "pass exactly the bytes encode_log returned")
     TrailingBytes
+    @thrombin.Error(error: "malformed op-log frame: non-canonical varint, unsorted agent table or out-of-range column", code: "FIBC-005", help: "re-encode the log with fibrine.store.encode_log; never hand-edit a frame")
+    Corrupt
 }
 
-priv fn rd_u32(b: [u8], at: u64) -> u32 {
-    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+/// Append one unsigned LEB128 varint.
+priv fn put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
 }
 
-priv fn rd_u64(b: [u8], at: u64) -> u64 {
-    let lo: u64 = rd_u32(b, at).to_u64()
-    let hi: u64 = rd_u32(b, at + 4u64).to_u64()
-    lo | (hi << 32u64)
+/// Read one unsigned LEB128 varint at `at`, returning `(value, next_offset)`. Rejects a truncated
+/// read, an overlong encoding and an overflow past 64 bits.
+priv fn take_uleb(b: [u8], at: u64) -> (u64, u64) fails { StoreError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail StoreError.Corrupt }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail StoreError.Corrupt }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail StoreError.Corrupt }
+    }
+    fail StoreError.Truncated
 }
 
-/// Encode a log in the columnar layout.
+/// ZigZag-map a signed delta onto an unsigned value before a varint.
+priv fn zigzag(v: i64) -> u64 {
+    if v < 0i64 {
+        ((0i64 - v).to_u64() << 1u64) - 1u64
+    } else {
+        v.to_u64() << 1u64
+    }
+}
+
+priv fn unzigzag(z: u64) -> i64 {
+    let half: i64 = (z >> 1u64).to_i64()
+    if (z & 1u64) == 1u64 { 0i64 - half - 1i64 } else { half }
+}
+
+/// Signed difference `to - from` of two u64 values, without wrapping past `i64`.
+priv fn delta(from: u64, to: u64) -> i64 {
+    if to >= from { (to - from).to_i64() } else { 0i64 - (from - to).to_i64() }
+}
+
+/// Encode a log in the compact columnar layout.
 pub fn encode_log(log: fibrine.sync.OpLog) -> Vec<u8> {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_byte(0x46u8)
-    out.push_byte(0x49u8)
-    out.push_byte(0x42u8)
-    out.push_byte(0x52u8)
-    out.push_byte(1u8)
-    out.push_u32_le(log.ops.len().to_u32())
-    for r in log.ops { out.push_u32_le(r.id.agent) }
-    for r in log.ops { out.push_u64_le(r.id.time) }
-    for r in log.ops { out.push_u64_le(r.id.seq) }
-    for r in log.ops { out.push_u32_le(r.payload.len().to_u32()) }
-    for r in log.ops { out.push_bytes(r.payload) }
-    std.bytes.Bytes.into_vec(out)
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x4cu8)
+    out.push(2u8)
+    let agents: Vec<u32> = []
+    for r in log.ops {
+        if agents.len() == 0u64 || agents[agents.len() - 1u64] != r.id.agent {
+            agents.push(r.id.agent)
+        }
+    }
+    put_uleb(mut out, agents.len())
+    put_uleb(mut out, log.ops.len())
+    for a in agents {
+        put_uleb(mut out, a.to_u64())
+    }
+    let at: u64 = 0u64
+    for a in agents {
+        let start: u64 = at
+        while at < log.ops.len() && log.ops[at].id.agent == a { at = at + 1u64 }
+        put_uleb(mut out, at - start)
+        for i in start..at {
+            if i == start {
+                put_uleb(mut out, log.ops[i].id.seq)
+            } else {
+                put_uleb(mut out, log.ops[i].id.seq - log.ops[i - 1u64].id.seq)
+            }
+        }
+        for i in start..at {
+            if i == start {
+                put_uleb(mut out, log.ops[i].id.time)
+            } else {
+                put_uleb(mut out, zigzag(delta(log.ops[i - 1u64].id.time, log.ops[i].id.time)))
+            }
+        }
+        for i in start..at {
+            put_uleb(mut out, log.ops[i].payload.len())
+        }
+    }
+    for r in log.ops {
+        for b in r.payload { out.push(b) }
+    }
+    out
 }
 
-/// Decode a columnar log.
+/// A read cursor over a frame: `next_uleb` advances it.
+@derive(Copy)
+pub struct Cursor {
+    pub at: u64
+}
+
+priv fn next_uleb(b: [u8], mut c: Cursor) -> u64 fails { StoreError } {
+    let (v, next) = take_uleb(b, c.at)?
+    c.at = next
+    v
+}
+
+/// Decode a compact columnar log.
 pub fn decode_log(bytes: [u8]) -> fibrine.sync.OpLog fails { StoreError } {
-    if bytes.len() < 9u64 { fail StoreError.Truncated }
-    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x52u8 {
+    if bytes.len() < 7u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x4cu8 {
         fail StoreError.BadMagic
     }
-    if bytes[4] != 1u8 { fail StoreError.BadVersion(bytes[4]) }
-    let count: u64 = rd_u32(bytes, 5u64).to_u64()
-    let agents_at: u64 = 9u64
-    let times_at: u64 = agents_at + count * 4u64
-    let seqs_at: u64 = times_at + count * 8u64
-    let lens_at: u64 = seqs_at + count * 8u64
-    let payload_at: u64 = lens_at + count * 4u64
-    if bytes.len() < payload_at { fail StoreError.Truncated }
-    let mut_off: Vec<u64> = [payload_at]
-    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
-    for i in 0..count {
-        let agent: u32 = rd_u32(bytes, agents_at + i * 4u64)
-        let time: u64 = rd_u64(bytes, times_at + i * 8u64)
-        let seq: u64 = rd_u64(bytes, seqs_at + i * 8u64)
-        let len: u64 = rd_u32(bytes, lens_at + i * 4u64).to_u64()
-        let at: u64 = mut_off[0]
-        if bytes.len() < at + len { fail StoreError.Truncated }
-        let payload: Vec<u8> = []
-        for j in 0..len { payload.push(bytes[at + j]) }
-        mut_off[0] = at + len
-        fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(agent, time, seq), payload)
+    if bytes[4] != 2u8 { fail StoreError.BadVersion(bytes[4]) }
+    let c: Cursor = Cursor { at: 5u64 }
+    let agent_count: u64 = next_uleb(bytes, mut c)?
+    let op_count: u64 = next_uleb(bytes, mut c)?
+    if agent_count > op_count { fail StoreError.Corrupt }
+    if agent_count > 1_000_000u64 || op_count > 100_000_000u64 { fail StoreError.Corrupt }
+    let agents: Vec<u32> = []
+    for k in 0..agent_count {
+        let agent: u64 = next_uleb(bytes, mut c)?
+        if agent > 0xffff_ffffu64 { fail StoreError.Corrupt }
+        if k > 0u64 && agent.to_u32() <= agents[agents.len() - 1u64] { fail StoreError.Corrupt }
+        agents.push(agent.to_u32())
     }
-    if mut_off[0] != bytes.len() { fail StoreError.TrailingBytes }
+    let ids: Vec<fibrine.core.OpId> = []
+    let lens: Vec<u64> = []
+    for a in agents {
+        let count: u64 = next_uleb(bytes, mut c)?
+        if ids.len() + count > op_count { fail StoreError.Corrupt }
+        let seqs: Vec<u64> = []
+        let seq0: u64 = next_uleb(bytes, mut c)?
+        seqs.push(seq0)
+        for i in 1..count {
+            let d: u64 = next_uleb(bytes, mut c)?
+            seqs.push(seqs[seqs.len() - 1u64] + d)
+        }
+        let times: Vec<u64> = []
+        if count > 0u64 {
+            let t0: u64 = next_uleb(bytes, mut c)?
+            times.push(t0)
+            for i in 1..count {
+                let d: i64 = unzigzag(next_uleb(bytes, mut c)?)
+                let prev: u64 = times[times.len() - 1u64]
+                if d < 0i64 && (0i64 - d).to_u64() > prev { fail StoreError.Corrupt }
+                times.push((prev.to_i64() + d).to_u64())
+            }
+        }
+        for i in 0..count {
+            ids.push(fibrine.core.OpId.new(a, times[i], seqs[i]))
+        }
+        for i in 0..count {
+            lens.push(next_uleb(bytes, mut c)?)
+        }
+    }
+    if ids.len() != op_count { fail StoreError.Corrupt }
+    if c.at > bytes.len() { fail StoreError.Truncated }
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    for i in 0..op_count {
+        let len: u64 = lens[i]
+        if len > bytes.len() - c.at { fail StoreError.Truncated }
+        let payload: Vec<u8> = []
+        for j in 0..len { payload.push(bytes[c.at + j]) }
+        c.at = c.at + len
+        fibrine.sync.OpLog.append(mut log, ids[i], payload)
+    }
+    if c.at != bytes.len() { fail StoreError.TrailingBytes }
     log
 }
 

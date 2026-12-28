@@ -27,6 +27,7 @@ priv fn try_decode_log(bytes: [u8]) -> Option<fibrine.sync.OpLog> {
         fibrine.store.StoreError.BadVersion { .. } => Option.None,
         fibrine.store.StoreError.Truncated => Option.None,
         fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
     }
 }
 
@@ -38,6 +39,7 @@ priv fn try_decode_compressed(bytes: [u8]) -> Option<fibrine.sync.OpLog> {
         fibrine.store.StoreError.BadVersion { .. } => Option.None,
         fibrine.store.StoreError.Truncated => Option.None,
         fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
     }
 }
 

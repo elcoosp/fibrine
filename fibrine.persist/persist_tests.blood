@@ -47,6 +47,7 @@ priv fn pz_status(dir: str, key: str) -> str needs { std.sys.Fs } {
         fibrine.store.StoreError.BadVersion(_) => "bad-version",
         fibrine.store.StoreError.Truncated => "truncated",
         fibrine.store.StoreError.TrailingBytes => "trailing",
+        fibrine.store.StoreError.Corrupt => "corrupt",
         kv.Error.Corrupt => "kv-corrupt",
         kv.Error.Io => "kv-io",
         kv.Error.CommitUnknown => "kv-commit-unknown",
@@ -138,8 +139,8 @@ test "persist: corrupt stored bytes surface a decode error" {
 
 test "persist: corrupt payload with a valid header is rejected as truncated" {
     provide { std.sim.SimDisk, std.sys.SimFs } {
-        // A valid "FIBR" version-1 header claiming one record, then nothing.
-        let header: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8, 1u8, 0u8, 0u8, 0u8]
+        // A valid "FIBL" version-2 header claiming one agent and one record, then nothing.
+        let header: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x4cu8, 2u8, 1u8, 1u8, 1u8]
         pz_put("/persist-corrupt-body", "oplog", header.view_of())?
         assert pz_status("/persist-corrupt-body", "oplog") == "truncated"
     }

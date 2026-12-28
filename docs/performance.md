@@ -186,18 +186,23 @@ differ across hosts, so compare ratios and the SLO bounds, not raw nanoseconds.
 
 ## Encoding sizes
 
-Measured 2026-12-28 on Blood 0.0.25 in a scratch probe (a copy of `fibrine.core`, `fibrine.sync`,
-`fibrine.store`, `fibrine.text`, `blood run probe.main`):
+Measured 2026-12-28 with the `FIBL` v2 codec (agent table + varint delta columns; a scratch probe
+in a copy of `fibrine.core`, `fibrine.sync`, `fibrine.store`):
 
-| Log | `encode_log` | `encode_log_compressed` | ratio |
+| Log | `encode_log` | `encode_log_compressed` | flat v1 `encode_log` |
 |---|---:|---:|---:|
-| 200 ops, payloads `op-0`..`op-199` (the `demo30` log) | 5 899 B | 1 897 B | 3.11× |
-| 3 repetitive ops | 1 161 B | 150 B | 7.74× |
-| 64 repetitive ops | 24 585 B | 1 466 B | 16.77× |
-| 200 repetitive ops | 76 809 B | 4 410 B | 17.42× |
+| 200 ops, payloads `op-0`..`op-199` (the `demo30` log) | 1 701 B | 981 B | 5 899 B |
+| 1000 ops × 46 B payloads (the RGA insert width) | 49 011 B | 2 368 B | 69 789 B |
+| 1000 ops × 67 B payloads (the Fugue insert width) | 70 011 B | 3 350 B | 90 509 B |
+| 1000 ops × 4 B payloads | 7 011 B | 375 B | 24 009 B |
 
-The store test (`compress_tests.blood`) asserts only the >4× ratio on the 64-op shape; the README's
-"16–17×" is the 64-op and 200-op rows above.
+The v2 framing is 6 bytes of header + 3 bytes per operation in a single-agent log, against 24 bytes
+per operation in v1: −30% on the 46-byte RGA log and −23% on the 67-byte Fugue log. What is left is
+mostly payload: each payload repeats the 20-byte `OpId` twice (its own and its origin), which is the
+next lever (payload compaction and a state snapshot codec — see [`benchmarks.md`](benchmarks.md) and
+the design notes in STATUS.md).
+
+The store test (`compress_tests.blood`) asserts only a >4× ratio on a repetitive 64-op shape.
 
 ## Caveats
 

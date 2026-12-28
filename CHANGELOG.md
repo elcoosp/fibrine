@@ -16,6 +16,12 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   2048 executions each and exits non-zero on any failure.
 - New [`docs/benchmarks.md`](docs/benchmarks.md): head-to-head harness vs Yjs, Automerge and Loro,
   published as blocked until the shared host is quiet.
+- `fibrine.store` op-log format v2 (`FIBL`): an ascending agent table plus varint delta columns
+  (`seq` deltas, `time` ZigZag deltas, varint lengths) instead of four fixed-width columns; the
+  framing drops from 24 bytes to 3 bytes per operation in a single-agent log (a 200-op log goes
+  from 5 899 B to 1 701 B, Snappy 1 897 B to 981 B). The decoder rejects a non-canonical varint,
+  an unsorted agent table and any column that overruns the log (`StoreError.Corrupt`, FIBC-005).
+  The naive oracle in `fibrine.verify` was rewritten for v2; the flat v1 layout is gone.
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 

@@ -16,6 +16,7 @@ priv fn fz_status(bytes: [u8]) -> str {
         StoreError.BadVersion(_) => "bad-version",
         StoreError.Truncated => "truncated",
         StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
     }
 }
 
@@ -80,11 +81,13 @@ test "store fuzz: adversarial decode inputs fail cleanly" (seed: u64) {
         assert fz_status(bad) == "bad-magic"
     }
 
-    // Bad version.
+    // Bad version: anything but the current format version.
     let badv: Vec<u8> = bytes.clone()
-    badv[4] = 2u8
+    badv[4] = 1u8
     assert fz_status(badv) == "bad-version"
     badv[4] = 0u8
+    assert fz_status(badv) == "bad-version"
+    badv[4] = 3u8
     assert fz_status(badv) == "bad-version"
 
     // Trailing bytes.
@@ -93,7 +96,7 @@ test "store fuzz: adversarial decode inputs fail cleanly" (seed: u64) {
     assert fz_status(extra) == "trailing"
 
     // Header-only / absurd counts.
-    let hdr: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8]
+    let hdr: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x4cu8, 2u8]
     let maxc: Vec<u8> = hdr.clone()
     maxc.push(0xffu8)
     maxc.push(0xffu8)
@@ -107,29 +110,25 @@ test "store fuzz: adversarial decode inputs fail cleanly" (seed: u64) {
     }
     assert !fz_decodes(maxc2)
 
-    // Zero count is a valid empty log.
+    // Zero agents and zero ops is a valid empty log.
     let zero: Vec<u8> = hdr.clone()
-    zero.push(0u8)
-    zero.push(0u8)
     zero.push(0u8)
     zero.push(0u8)
     let empty: fibrine.sync.OpLog = decode_log(zero)?
     assert empty.ops.len() == 0u64
     assert encode_log(empty) == zero
 
-    // Absurd payload length: header + one zeroed record, length column all 0xff.
+    // Absurd payload length: one agent, one op, length varint of 0xff... -> rejected.
     let absurd: Vec<u8> = hdr.clone()
+    absurd.push(1u8)
+    absurd.push(1u8)
+    absurd.push(1u8)
     absurd.push(1u8)
     absurd.push(0u8)
     absurd.push(0u8)
-    absurd.push(0u8)
-    for _i in 0..20 {
-        absurd.push(0u8)
+    for _i in 0..10 {
+        absurd.push(0xffu8)
     }
-    absurd.push(0xffu8)
-    absurd.push(0xffu8)
-    absurd.push(0xffu8)
-    absurd.push(0xffu8)
     assert !fz_decodes(absurd)
 
     // Random mutations never trap: decode either rejects or yields a stable canonical log.

@@ -16,6 +16,7 @@ priv fn ct_status(bytes: [u8]) -> str {
         StoreError.BadVersion(_) => "bad-version",
         StoreError.Truncated => "truncated",
         StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
     }
 }
 

@@ -26,6 +26,7 @@ test "store: decoding rejects a truncated buffer" {
         StoreError.BadMagic => "magic",
         StoreError.BadVersion(_) => "version",
         StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
     }
     assert got == "truncated"
 }

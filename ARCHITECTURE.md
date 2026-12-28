@@ -119,10 +119,14 @@ RGA remains the simpler reference; `Fugue` is the default choice for editing.
 
 ### 2.5 fibrine.store
 
-Columnar SoA encoding: four columns (`agent: u32`, `time: u64`, `seq: u64`, `length: u32`) then a
-contiguous payload column. Little-endian, magic `FIBR`, version 1. `decode_log` rejects bad magic,
-bad version, truncation and trailing bytes. `encode(decode(encode(log))) == encode(log)`.
-`log_digest` is the BLAKE3 content address of the encoding.
+Compact columnar SoA encoding, magic `FIBL`, version 2: an ascending agent table, then per agent a
+`count`, a `seq` column (first absolute, then deltas), a `time` column (first absolute, then ZigZag
+deltas) and a `length` column — every cell an unsigned LEB128 varint — followed by one contiguous
+payload column. `decode_log` rejects bad magic, bad version, truncation, trailing bytes, a
+non-canonical varint, an unsorted agent table or a column that overruns the log.
+`encode(decode(encode(log))) == encode(log)`. `log_digest` is the BLAKE3 content address of the
+encoding. Agent interning plus delta columns take the framing from 24 bytes per operation in the
+flat layout to about 3 bytes for a single-agent log.
 
 ### 2.6 fibrine.undo
 
