@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/elcoosp/fibrine.svg)](https://bloodpkg.org/pkg/elcoosp/fibrine/)
+
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
