@@ -97,6 +97,9 @@ jobs:
   # feat/blood-ecosystem): build the CLI from that branch and dry-run `halyard plan`.
   # Informational until it is green; `halyard plan` writes nothing.
   halyard:
+    # Disabled: `cargo install --git` costs 2+ minutes of runner time per run. Re-enable with
+    # halyard's prebuilt-binary installer once the Captain broadcasts the snippet.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
