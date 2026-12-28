@@ -20,7 +20,7 @@ blood test --seeds 0:200                 # seeded gates (the `seeded` CI job)
 text timings and on the proof wall time. Compare each reproduced measurement — `ops/s` from the
 `fibrine.obs` bench, `ns=` from the `fibrine.text` perf tests, wall seconds from `fibrine.verify`
 — with the corresponding `floor`/`ceiling`; the `measured` field mirrors the latest ledger row.
-The values currently recorded (mac-mini-2, macOS arm64, measured on Blood 0.0.23; the pin is now 0.0.25):
+The values currently recorded (mac-mini-2, macOS arm64, measured on Blood 0.0.23; the pin is now 0.0.26):
 
 | Gate | Bound | Measured |
 |---|---|---|

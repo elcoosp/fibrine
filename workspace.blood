@@ -1,7 +1,7 @@
 /// fibrine — the reference CRDT library for Blood.
 /// Members are the design layers of ARCHITECTURE.md; `fibrine.verify` holds the convergence proofs.
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     grants: [
         Grant { via: ["coag.campaign", "coag.fit"], caps: [.Fs] }
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }

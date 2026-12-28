@@ -1,7 +1,7 @@
 ---
 version: "0.1.0"
 updated: "2026-12-26"
-toolchain: "0.0.25"
+toolchain: "0.0.26"
 ---
 
 # fibrine — status (ratchet)
@@ -47,7 +47,7 @@ root cause is fixed and the proof re-runs.
 | G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 39 330 875 ns ≤ 2 s, random 75 786 250 ns ≤ 500 ms |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
 | G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo, richtext, wire) | W7 | green | seeded suites in every package; hostile wire inputs; `blood test --seeds 0:200` green |
-| G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures (Blood 0.0.23); 0.0.25 reseed `--seeds 0:20`: 37 suites, 740 cases, 0 failures |
+| G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures (Blood 0.0.23); 0.0.26 reseed `--seeds 0:20`: 37 suites, 740 cases, 0 failures |
 | G8 full-stack example | W8 | green | `examples/collab-doc`: doc + text + sync + undo + persist, `blood run collab_doc.main` → converged, exit 0 |
 | G8 CI: check/lint/test + seeded (0:200) + wasm jobs | W8 | green | `.github/workflows/ci.yml` (validated) |
 | G8 README / CONTRIBUTING / badges / quick links | W8 | green | README "At a glance" + CI badge + quick links; `CONTRIBUTING.md`; `blood-resource.json` lists all 11 packages |

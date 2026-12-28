@@ -2,6 +2,23 @@
 
 All notable changes to fibrine. The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+- Toolchain pin raised to Blood 0.0.26 (`blood rewrite --to 0.0.26`: only `workspace.blood`
+  changed; no source migration needed). `blood pkg update` refreshed the lock (`pkg/*` 0.0.26
+  store vintage, coag v0.1.1).
+- `fibrine.sync` declares `fibrine.text` as a real dependency (it encodes `FugueOp`) and
+  `fibrine.verify` declares `fibrine.undo` (its undo-invariant tests use `UndoStack`);
+  0.0.26 rejects undeclared deps.
+- CI: the halyard job installs halyard v0.1.0 from its prebuilt installer instead of
+  `cargo install --git`, and is enabled (no `if: false`, no `continue-on-error`).
+- New `fibrine.fuzz` gate entry point: `blood run fibrine.fuzz.main` runs the six coag targets at
+  2048 executions each and exits non-zero on any failure.
+- New [`docs/benchmarks.md`](docs/benchmarks.md): head-to-head harness vs Yjs, Automerge and Loro,
+  published as blocked until the shared host is quiet.
+- Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
+  now cite only what reproduces on the current tree.
+
 ## [0.1.0] — 2026-12-28
 
 First tagged release. Blood 0.0.25, MIT OR Apache-2.0.
