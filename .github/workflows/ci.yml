@@ -93,25 +93,19 @@ jobs:
           BLOOD_WASM_LD: /usr/bin/wasm-ld
         run: blood build fibrine.wasm.main --target wasm32-unknown-unknown --emit cdylib -o /tmp/fibrine.wasm
 
-  # Read-only dogfood of halyard's Blood support (elcoosp/halyard#59, branch
-  # feat/blood-ecosystem): build the CLI from that branch and dry-run `halyard plan`.
-  # Informational until it is green; `halyard plan` writes nothing.
+  # Read-only dogfood of halyard's Blood support: the prebuilt binary is installed by
+  # halyard's own installer (SHA256-verified) and `halyard plan` writes nothing.
   halyard:
-    # Disabled: `cargo install --git` costs 2+ minutes of runner time per run. Re-enable with
-    # halyard's prebuilt-binary installer once the Captain broadcasts the snippet.
-    if: ${{ false }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    continue-on-error: true
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Build halyard from feat/blood-ecosystem
-        run: cargo install --git https://github.com/elcoosp/halyard --branch feat/blood-ecosystem halyard-cli
+      - name: Install halyard
+        run: curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
       - name: Plan the workspace
         run: halyard plan --format json > halyard-plan.json
       - name: Show the plan
