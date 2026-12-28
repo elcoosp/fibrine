@@ -1,0 +1,419 @@
+namespace fibrine.store
+
+@overflow(wrap)
+priv fn st_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn st_shuffle_text(mut xs: Vec<fibrine.text.TextOp>, salt: u64) {
+    let n: u64 = xs.len()
+    let state: Vec<u64> = [st_next(salt + 1u64)]
+    for i in 0..n {
+        state[0] = st_next(state[0])
+        let j: u64 = i + (state[0] % (n - i))
+        xs.swap(i, j)
+    }
+}
+
+priv fn st_shuffle_fugue(mut xs: Vec<fibrine.text.FugueOp>, salt: u64) {
+    let n: u64 = xs.len()
+    let state: Vec<u64> = [st_next(salt + 1u64)]
+    for i in 0..n {
+        state[0] = st_next(state[0])
+        let j: u64 = i + (state[0] % (n - i))
+        xs.swap(i, j)
+    }
+}
+
+priv fn st_rand_text(seed: u64) -> str {
+    let units: Vec<str> = ["a", "b", "c", "é", "→", "😀", "中", "z"]
+    let parts: Vec<str> = []
+    let s: u64 = st_next(seed + 3u64)
+    let n: u64 = 1u64 + (s % 3u64)
+    let cur: Vec<u64> = [s]
+    for _j in 0..n {
+        cur[0] = st_next(cur[0])
+        let k: u64 = cur[0] % units.len()
+        parts.push(units[k].clone())
+    }
+    std.text.join(parts, "")
+}
+
+priv fn st_random_rga(seed: u64) -> fibrine.text.Rga {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let all_ops: Vec<fibrine.text.TextOp> = []
+    for step in 0..6u64 {
+        let s0: u64 = st_next(seed * 31u64 + step * 17u64 + 1u64)
+        let s1: u64 = st_next(seed * 31u64 + step * 17u64 + 2u64)
+        let s2: u64 = st_next(seed * 31u64 + step * 17u64 + 3u64)
+        let txt: str = st_rand_text(s1)
+        if s0 % 2u64 == 0u64 {
+            let at: u64 = s2 % (fibrine.text.TextReplica.len(a) + 1u64)
+            let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, at, txt)
+            for o in ops { all_ops.push(o) }
+        } else {
+            let at: u64 = s2 % (fibrine.text.TextReplica.len(b) + 1u64)
+            let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, at, txt)
+            for o in ops { all_ops.push(o) }
+        }
+        // Occasional concurrent delete on each replica.
+        if step == 2u64 || step == 4u64 {
+            let da: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 0u64, 1u64)
+            for o in da { all_ops.push(o) }
+        }
+        if step == 3u64 || step == 5u64 {
+            let db: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut b, 0u64, 1u64)
+            for o in db { all_ops.push(o) }
+        }
+    }
+    // Deliver every operation, shuffled and partially duplicated, to a fresh replica.
+    let batch: Vec<fibrine.text.TextOp> = []
+    for i in 0..all_ops.len() {
+        batch.push(all_ops[i])
+        if st_next(seed + i + 7u64) % 5u64 == 0u64 { batch.push(all_ops[i]) }
+    }
+    st_shuffle_text(mut batch, seed + 101u64)
+    let c: fibrine.text.TextReplica = fibrine.text.TextReplica.new(3u32)
+    fibrine.text.TextReplica.apply(mut c, batch)
+    c.rga
+}
+
+priv fn st_random_fugue(seed: u64) -> fibrine.text.Fugue {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let b: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let all_ops: Vec<fibrine.text.FugueOp> = []
+    for step in 0..6u64 {
+        let s0: u64 = st_next(seed * 37u64 + step * 19u64 + 1u64)
+        let s1: u64 = st_next(seed * 37u64 + step * 19u64 + 2u64)
+        let s2: u64 = st_next(seed * 37u64 + step * 19u64 + 3u64)
+        let txt: str = st_rand_text(s1)
+        if s0 % 2u64 == 0u64 {
+            let at: u64 = s2 % (fibrine.text.FugueReplica.len(a) + 1u64)
+            let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, at, txt)
+            for o in ops { all_ops.push(o) }
+        } else {
+            let at: u64 = s2 % (fibrine.text.FugueReplica.len(b) + 1u64)
+            let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut b, at, txt)
+            for o in ops { all_ops.push(o) }
+        }
+        if step == 2u64 || step == 4u64 {
+            let da: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 0u64, 1u64)
+            for o in da { all_ops.push(o) }
+        }
+        if step == 3u64 || step == 5u64 {
+            let db: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut b, 0u64, 1u64)
+            for o in db { all_ops.push(o) }
+        }
+    }
+    let batch: Vec<fibrine.text.FugueOp> = []
+    for i in 0..all_ops.len() {
+        batch.push(all_ops[i])
+        if st_next(seed + i + 13u64) % 5u64 == 0u64 { batch.push(all_ops[i]) }
+    }
+    st_shuffle_fugue(mut batch, seed + 211u64)
+    let c: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(3u32)
+    fibrine.text.FugueReplica.apply(mut c, batch)
+    c.fugue
+}
+
+priv fn st_status(bytes: [u8]) -> str {
+    try {
+        let _s: Snapshot = decode_snapshot(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+}
+
+test "snapshot: RGA round-trips a freshly typed document" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "héllo→😀 fibrine")
+    let r: fibrine.text.Rga = a.rga.clone()
+    let bytes: Vec<u8> = encode_rga_snapshot(r)
+    let back: fibrine.text.Rga = decode_rga_snapshot(bytes)?
+    assert back == r
+    assert fibrine.text.Rga.text(back) == fibrine.text.Rga.text(r)
+    assert encode_rga_snapshot(back) == bytes
+}
+
+test "snapshot: fibrine.text.Fugue round-trips a freshly typed document" {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let _ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "héllo→😀 fibrine")
+    let f: fibrine.text.Fugue = a.fugue.clone()
+    let bytes: Vec<u8> = encode_fugue_snapshot(f)
+    let back: fibrine.text.Fugue = decode_fugue_snapshot(bytes)?
+    assert back == f
+    assert fibrine.text.Fugue.text(back) == fibrine.text.Fugue.text(f)
+    assert encode_fugue_snapshot(back) == bytes
+}
+
+test "snapshot: RGA round-trips after deletes" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "abcdefghij")
+    let _d: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 2u64, 3u64)
+    let _d2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 4u64, 2u64)
+    let r: fibrine.text.Rga = a.rga.clone()
+    let bytes: Vec<u8> = encode_rga_snapshot(r)
+    let back: fibrine.text.Rga = decode_rga_snapshot(bytes)?
+    assert back == r
+    assert fibrine.text.Rga.text(back) == "abfgj"
+    assert encode_rga_snapshot(back) == bytes
+}
+
+test "snapshot: fibrine.text.Fugue round-trips after deletes" {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let _ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "abcdefghij")
+    let _d: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 2u64, 3u64)
+    let _d2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 4u64, 2u64)
+    let f: fibrine.text.Fugue = a.fugue.clone()
+    let bytes: Vec<u8> = encode_fugue_snapshot(f)
+    let back: fibrine.text.Fugue = decode_fugue_snapshot(bytes)?
+    assert back == f
+    assert fibrine.text.Fugue.text(back) == "abfgj"
+    assert encode_fugue_snapshot(back) == bytes
+}
+
+test "snapshot: RGA round-trips after concurrent merges" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let oa: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "abc")
+    let ob: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, 0u64, "xyz")
+    fibrine.text.TextReplica.apply(mut a, ob)
+    fibrine.text.TextReplica.apply(mut b, oa)
+    let _da: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 1u64, 1u64)
+    fibrine.text.TextReplica.merge_from(mut a, b.rga)
+    fibrine.text.TextReplica.merge_from(mut b, a.rga)
+    assert a.rga == b.rga
+    let r: fibrine.text.Rga = a.rga.clone()
+    let bytes: Vec<u8> = encode_rga_snapshot(r)
+    let back: fibrine.text.Rga = decode_rga_snapshot(bytes)?
+    assert back == r
+    assert encode_rga_snapshot(back) == bytes
+    // Merging the decoded snapshot back in is a no-op.
+    assert fibrine.text.Rga.merge(back, r) == r
+}
+
+test "snapshot: fibrine.text.Fugue round-trips after concurrent merges" {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let b: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let oa: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "abc")
+    let ob: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut b, 0u64, "xyz")
+    fibrine.text.FugueReplica.apply(mut a, ob)
+    fibrine.text.FugueReplica.apply(mut b, oa)
+    let _da: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 1u64, 1u64)
+    fibrine.text.FugueReplica.merge_from(mut a, b.fugue)
+    fibrine.text.FugueReplica.merge_from(mut b, a.fugue)
+    assert a.fugue == b.fugue
+    let f: fibrine.text.Fugue = a.fugue.clone()
+    let bytes: Vec<u8> = encode_fugue_snapshot(f)
+    let back: fibrine.text.Fugue = decode_fugue_snapshot(bytes)?
+    assert back == f
+    assert encode_fugue_snapshot(back) == bytes
+    assert fibrine.text.Fugue.merge(back, f) == f
+}
+
+test "snapshot: generic encode_snapshot/decode_snapshot preserve the variant" {
+    let ra: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut ra, 0u64, "rga")
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let _p: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "fugue")
+    let rb: Vec<u8> = encode_snapshot(Snapshot.Rga(ra.rga.clone()))
+    let fb: Vec<u8> = encode_snapshot(Snapshot.Fugue(fa.fugue.clone()))
+    match decode_snapshot(rb)? {
+        Snapshot.Rga(r) => assert r == ra.rga,
+        Snapshot.Fugue(_) => assert false,
+    }
+    match decode_snapshot(fb)? {
+        Snapshot.Rga(_) => assert false,
+        Snapshot.Fugue(f) => assert f == fa.fugue,
+    }
+    // A tag mismatch is rejected by the typed decoders.
+    let wrong: str = try {
+        let _r: fibrine.text.Rga = decode_rga_snapshot(fb)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "magic",
+        StoreError.BadVersion(_) => "version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+    assert wrong == "corrupt"
+}
+
+test "snapshot: canonical bytes are stable and independent of merge direction" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let _oa: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "left")
+    let _ob: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, 0u64, "right")
+    let m1: fibrine.text.Rga = fibrine.text.Rga.merge(a.rga, b.rga)
+    let m2: fibrine.text.Rga = fibrine.text.Rga.merge(b.rga, a.rga)
+    assert m1 == m2
+    let b1: Vec<u8> = encode_rga_snapshot(m1)
+    let b2: Vec<u8> = encode_rga_snapshot(m2)
+    assert b1 == b2
+    assert encode_rga_snapshot(decode_rga_snapshot(b1)?) == b1
+
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let fb: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let _pa: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "left")
+    let _pb: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fb, 0u64, "right")
+    let fm1: fibrine.text.Fugue = fibrine.text.Fugue.merge(fa.fugue, fb.fugue)
+    let fm2: fibrine.text.Fugue = fibrine.text.Fugue.merge(fb.fugue, fa.fugue)
+    let f1: Vec<u8> = encode_fugue_snapshot(fm1)
+    assert f1 == encode_fugue_snapshot(fm2)
+    assert encode_fugue_snapshot(decode_fugue_snapshot(f1)?) == f1
+}
+
+test "snapshot: the base state vector covers the node ids" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(7u32)
+    let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "state-vector")
+    let bytes: Vec<u8> = encode_rga_snapshot(a.rga)
+    let sv: fibrine.sync.StateVector = snapshot_state_vector(bytes)?
+    for c in a.rga.chars {
+        assert fibrine.sync.StateVector.covers(sv, c.id)
+    }
+    assert fibrine.sync.StateVector.get(sv, 7u32) == 12u64
+
+    let fb: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(3u32)
+    let _p: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fb, 0u64, "abc")
+    let fbytes: Vec<u8> = encode_fugue_snapshot(fb.fugue)
+    let fsv: fibrine.sync.StateVector = snapshot_state_vector(fbytes)?
+    for c in fb.fugue.chars {
+        assert fibrine.sync.StateVector.covers(fsv, c.id)
+    }
+    let bad_sv: str = try {
+        let _sv: fibrine.sync.StateVector = snapshot_state_vector([0x46u8, 0x49u8, 0x42u8, 0x53u8])?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "magic",
+        StoreError.BadVersion(_) => "version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+    assert bad_sv == "truncated"
+}
+
+test "snapshot: seeded random schedules round-trip canonically" (seed: u64) {
+    for k in 0..6u64 {
+        let r: fibrine.text.Rga = st_random_rga(seed * 41u64 + k + 1u64)
+        let rb: Vec<u8> = encode_rga_snapshot(r)
+        let rback: fibrine.text.Rga = decode_rga_snapshot(rb)?
+        assert rback == r
+        assert encode_rga_snapshot(rback) == rb
+
+        let f: fibrine.text.Fugue = st_random_fugue(seed * 43u64 + k + 1u64)
+        let fb: Vec<u8> = encode_fugue_snapshot(f)
+        let fback: fibrine.text.Fugue = decode_fugue_snapshot(fb)?
+        assert fback == f
+        assert encode_fugue_snapshot(fback) == fb
+    }
+}
+
+test "snapshot: malformed frames are rejected cleanly" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "hello")
+    let _d: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 1u64, 2u64)
+    let bytes: Vec<u8> = encode_rga_snapshot(a.rga)
+
+    // Bad magic.
+    for i in 0..4u64 {
+        let bad: Vec<u8> = bytes.clone()
+        bad[i] = bad[i] ^ 1u8
+        assert st_status(bad) == "bad-magic"
+    }
+    // Bad version.
+    let badv: Vec<u8> = bytes.clone()
+    badv[4] = 9u8
+    assert st_status(badv) == "bad-version"
+    // Bad CRDT tag.
+    let badt: Vec<u8> = bytes.clone()
+    badt[5] = 9u8
+    assert st_status(badt) == "corrupt"
+
+    // Truncated at every strict prefix of a valid frame.
+    for cut in 0..bytes.len() {
+        let prefix: Vec<u8> = bytes.slice(0u64, cut)
+        assert st_status(prefix) == "truncated"
+    }
+
+    // Trailing bytes.
+    let extra: Vec<u8> = bytes.clone()
+    extra.push(0u8)
+    assert st_status(extra) == "trailing"
+
+    // Corrupt varints: overlong zero and an overflowing 64-bit value.
+    let overlong: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x53u8, 1u8, 0u8, 0x80u8, 0x00u8]
+    assert st_status(overlong) == "corrupt"
+    let overflow: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x53u8, 1u8, 0u8,
+        0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0x01u8]
+    assert st_status(overflow) == "corrupt"
+
+    // A fibrine.text.Fugue frame also rejects exactly the same corruptions.
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let _p: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "hello")
+    let fbytes: Vec<u8> = encode_fugue_snapshot(fa.fugue)
+    let fbad: Vec<u8> = fbytes.clone()
+    fbad[4] = 2u8
+    assert st_status(fbad) == "bad-version"
+    let fextra: Vec<u8> = fbytes.clone()
+    fextra.push(1u8)
+    assert st_status(fextra) == "trailing"
+}
+
+test "snapshot: 1000-char document snapshots stay compact" {
+    let ra: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    for i in 0..1000u64 {
+        let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut ra, i, "x")
+        let _p: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, i, "x")
+    }
+    let rb: Vec<u8> = encode_rga_snapshot(ra.rga)
+    let fb: Vec<u8> = encode_fugue_snapshot(fa.fugue)
+    let rback: fibrine.text.Rga = decode_rga_snapshot(rb)?
+    let fback: fibrine.text.Fugue = decode_fugue_snapshot(fb)?
+    assert rback == ra.rga
+    assert fback == fa.fugue
+    assert rb.len() < 5000u64
+    assert fb.len() < 6500u64
+}
+
+test "snapshot: dangling origins survive a partial snapshot exactly" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "ab")
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    fibrine.text.TextReplica.apply_op(mut b, ops[1u64])
+    let r: fibrine.text.Rga = b.rga.clone()
+    let rb: Vec<u8> = encode_rga_snapshot(r)
+    let rback: fibrine.text.Rga = decode_rga_snapshot(rb)?
+    assert rback == r
+    assert encode_rga_snapshot(rback) == rb
+
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let fops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "ab")
+    let fb: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    fibrine.text.FugueReplica.apply_op(mut fb, fops[1u64])
+    let f: fibrine.text.Fugue = fb.fugue.clone()
+    let fbytes: Vec<u8> = encode_fugue_snapshot(f)
+    let fback: fibrine.text.Fugue = decode_fugue_snapshot(fbytes)?
+    assert fback == f
+    assert encode_fugue_snapshot(fback) == fbytes
+
+    // A right origin pointing at a node that is not in this partial snapshot.
+    let base: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let _b: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut base, 0u64, "a")
+    let front: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut base, 0u64, "x")
+    let c: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    fibrine.text.FugueReplica.apply_op(mut c, front[0u64])
+    let fc: fibrine.text.Fugue = c.fugue.clone()
+    let cbytes: Vec<u8> = encode_fugue_snapshot(fc)
+    let cback: fibrine.text.Fugue = decode_fugue_snapshot(cbytes)?
+    assert cback == fc
+    assert encode_fugue_snapshot(cback) == cbytes
+}
