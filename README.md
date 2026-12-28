@@ -6,9 +6,12 @@
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
-    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-b01832?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
-    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.25-b01832?style=flat-square" alt="Blood toolchain 0.0.25"/></a>
-    <a href="fibrine.verify"><img src="https://img.shields.io/badge/convergence-Proof.Proved-b01832?style=flat-square" alt="Convergence models return Proof.Proved"/></a>
+    <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.25-B3122E?style=flat-square" alt="Blood toolchain 0.0.25"/></a>
+    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-198%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
+    <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9710-B3122E?style=flat-square" alt="Ten Proof.Proved convergence models"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
