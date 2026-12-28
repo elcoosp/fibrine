@@ -105,7 +105,9 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - name: Install halyard
-        run: curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
+        run: |
+          curl -fsSL -o halyard-install.sh https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh
+          sh halyard-install.sh
       - name: Plan the workspace
         run: halyard plan --format json > halyard-plan.json
       - name: Show the plan
