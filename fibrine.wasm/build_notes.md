@@ -32,6 +32,8 @@ All three build in ~2–3 s and need no linker flags beyond the defaults.
 
 cdylib sha256: `0285583a48d510f6127aeecc528e5188efc93e2fc2ed5154322b5923e4dd1e8a`.
 
+Fresh build at Blood 0.0.25 (2026-12-28): `blood build fibrine.wasm.main --target wasm32-unknown-unknown --emit cdylib` → **53 710 B**, sha256 `3b8122e90bc9a3d541a4bc506d1eda7d41c33f4372ec2638be77b090b2cf55d7`. The sizes above and the demo page's reported size are the 0.0.23 build.
+
 cdylib exports: `memory`, `memory.__wasm_call_ctors`, `blood_alloc`, `blood_free`,
 `__blood_last_trap_ptr`, `fibrine_demo_run`. Imports: none.
 

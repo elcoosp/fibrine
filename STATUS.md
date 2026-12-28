@@ -32,22 +32,22 @@ root cause is fixed and the proof re-runs.
 | G4 minimal byte transfer | W4 | green | one-op divergence on 200-op log sends one leaf |
 | G4 e2e Fugue ops through Merkle sync + columnar store | W4/W6 | green | `fibrine.sync` / `fibrine.store` e2e tests |
 | G4 Merkle inclusion proofs (audit) | W4 | green | `fibrine.sync/audit.blood`: `op_inclusion_proof` / `verify_op_inclusion` / `agent_head` / `log_head`, 7 tests |
-| G4 5-replica chaos + sync byte ledger | W4 | green | `fibrine.sync/chaos_tests.blood`: drops/dups/reorder/partitions/splits, healed payload ≤ 3.7% of full broadcast |
+| G4 5-replica chaos + sync byte ledger | W4 | green | `fibrine.sync/chaos_tests.blood`: drops/dups/reorder/partitions/splits, healed payload < 10% of a full broadcast's, wire < 50% |
 | G5 local-aware undo/redo | W5 | green | `fibrine.undo` tests |
 | G5 undo/redo invariants (round-trip, canonical tombstone cleanup) | W5 | green | `fibrine.verify`: seeded `undo invariants` tests (128 trials, RGA + Fugue) + stale-tombstone negative control |
 | G6 store round-trip canonical | W6 | green | `fibrine.store` tests |
 | G6 compressed op-log codec | W6 | green | `fibrine.store/compress.blood` (Snappy, "FIBC" v1): ~16-17× on repetitive logs, hostile inputs clean, seeded round-trip |
-| G6 wasm build | W6 | green | `fibrine.wasm`: cdylib 54 144 B, wasip1 59 381 B (runs under Node WASI), wasm32 55 989 B; self-contained browser page `fibrine.wasm/demo.html` (headless Chrome: `fibrine_demo_run() -> 0`) |
+| G6 wasm build | W6 | green | `fibrine.wasm`: cdylib 53 710 B at 0.0.25 (54 144 B at 0.0.23), wasip1 59 381 B (runs under Node WASI), wasm32 55 989 B; self-contained browser page `fibrine.wasm/demo.html` (headless Chrome: `fibrine_demo_run() -> 0`) |
 | G6 kv persistence | W6 | green | `fibrine.persist` (`caps: [.Fs]`): `save_log` / `load_log` over `pkg/kv`, 9 tests + seeded fuzz |
 | G7 linearizable sync | W7 | green | `fibrine.verify`: linearizability proofs `Proof.Proved` for the sync protocol |
 | G7 differential vs naive oracles (store codec, sync missing_ops, Rga/OrSet/Fugue merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests (128 trials each; OrSet union/tombstone-filter oracle, Fugue incremental tree-rule oracle) |
 | G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
 | G7 mutation gate (broken model caught) | W7 | green | `fibrine.verify`: `mutation gate: a non-commutative merge is caught` |
-| G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 31 823 ops/s release (1 915 debug); Fugue 1000-char append 41.7 ms / prepend 478 ms / random 587 ms (147× / 22× / 22× vs before) |
-| G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 477 923 000 ns ≤ 2 s, random 587 311 375 ns ≤ 2 s |
+| G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 492 307 ops/s release (13 050 debug); Fugue 1000-char append 41.7 ms / prepend 39.3 ms / 1020 random edits 75.8 ms (147× / 12.2× / 6.7× vs before) |
+| G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 39 330 875 ns ≤ 2 s, random 75 786 250 ns ≤ 500 ms |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
 | G9 seeded adversarial/fuzz tests (core, text, doc, sync, store, undo, richtext, wire) | W7 | green | seeded suites in every package; hostile wire inputs; `blood test --seeds 0:200` green |
-| G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures |
+| G9 long fuzz campaign | W7 | green | `docs/fuzzing.md`: 34 seeded suites, 114 000 cases, 0 failures (Blood 0.0.23); 0.0.25 reseed `--seeds 0:20`: 37 suites, 740 cases, 0 failures |
 | G8 full-stack example | W8 | green | `examples/collab-doc`: doc + text + sync + undo + persist, `blood run collab_doc.main` → converged, exit 0 |
 | G8 CI: check/lint/test + seeded (0:200) + wasm jobs | W8 | green | `.github/workflows/ci.yml` (validated) |
 | G8 README / CONTRIBUTING / badges / quick links | W8 | green | README "At a glance" + CI badge + quick links; `CONTRIBUTING.md`; `blood-resource.json` lists all 11 packages |

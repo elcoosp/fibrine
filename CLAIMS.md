@@ -17,11 +17,11 @@ Every claim below names where it is checked. A claim without a check is not made
 | Sync: dropped, duplicated and reordered messages still converge | `fibrine.sync` test `dropped, duplicated and reordered deliveries still converge` | tested |
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Audit: an operation's Merkle inclusion proof verifies against its agent head; tampered payload/index/proof rejected | `fibrine.sync/audit_tests.blood` (7 tests) | tested |
-| Fuzz campaign: 34 seeded suites, 114 000 cases, 0 failures | `docs/fuzzing.md` | tested |
+| Fuzz campaign: 34 seeded suites, 114 000 cases, 0 failures (Blood 0.0.23); `blood test --seeds 0:20` on 0.0.25: 37 seeded tests, 740 cases, 0 failures | `docs/fuzzing.md`, `blood test --seeds 0:20` | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |
 | Compressed codec: `encode_log_compressed` / `decode_log_compressed` (Snappy) round-trips the canonical bytes and rejects malformed frames | `fibrine.store/compress_tests.blood` | tested |
-| 5-replica sync converges under drops, duplicates, reordering, partitions and split messages; healed phase sends ≤ 3.7% of the full-log broadcast | `fibrine.sync/chaos_tests.blood` | tested |
+| 5-replica sync converges under drops, duplicates, reordering, partitions and split messages; healed phase delivers < 10% of a full-broadcast payload and sends < 50% of its wire bytes | `fibrine.sync/chaos_tests.blood` (lines 367–368) | tested |
 | Browser WASM demo: self-contained `fibrine.wasm/demo.html` runs `fibrine_demo_run()` (0 = converged) | headless Chrome + Node | tested |
 | Local-aware undo/redo round-trips text edits | `fibrine.undo` tests | tested |
 | Undo/redo round-trips an edit and cleans tombstones: restore drops the id from the sorted tombstone list, redo re-adds it sorted, `merge(s, s) == s` throughout (RGA + Fugue) | `fibrine.verify` seeded `undo invariants` tests + `fibrine.undo` tests | tested |
@@ -34,8 +34,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | `OrSet.merge` equals the union/tombstone-filter/dedup/sort reference over random add/remove replica states | `fibrine.verify`: `OrSet.merge matches the union/tombstone-filter oracle` | tested |
 | `Fugue.merge` char sequence equals incremental tree-rule integration in id order over random node sets | `fibrine.verify`: `Fugue.merge matches incremental tree-rule integration in id order` | tested |
 | Adversarial: malformed store inputs, reversed/duplicate/dropped delivery, delete-before-insert, out-of-range positions | seeded fuzz + regression tests | tested |
-| OR-Set merge throughput (release, n = 200): 31 823 ops/s; debug VM: 1 915 ops/s | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
-| Fugue insert at 1000 chars: append 41.7 ms (147× faster), prepend 478 ms (22×), seeded random 587 ms (22×); SLO ceilings 500 ms / 2 s / 2 s | `bench/ledger.jsonl`, `bench/slo.toml`, `fibrine.text` perf tests | measured |
+| OR-Set merge throughput (release, n = 200): 492 307 ops/s; debug VM: 13 050 ops/s (2026-12-26 rows L13/L14; the 2026-12-25 baseline was 31 823 / 1 915) | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
+| Fugue at 1000 chars: append 41.7 ms (147× faster), prepend 39.3 ms (12.2×), 1020 seeded random edits 75.8 ms (6.7×); SLO ceilings 500 ms / 2 s / 500 ms | `bench/ledger.jsonl` rows L6/L17/L24, `bench/slo.toml`, `fibrine.text` perf tests | measured |
 | A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |
 
 ## Reproduce

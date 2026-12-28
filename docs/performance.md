@@ -184,6 +184,21 @@ blood test --seeds 0:200
 Run them on `mac-mini-2` (or any arm64 host) for numbers comparable to the ledger; absolute times
 differ across hosts, so compare ratios and the SLO bounds, not raw nanoseconds.
 
+## Encoding sizes
+
+Measured 2026-12-28 on Blood 0.0.25 in a scratch probe (a copy of `fibrine.core`, `fibrine.sync`,
+`fibrine.store`, `fibrine.text`, `blood run probe.main`):
+
+| Log | `encode_log` | `encode_log_compressed` | ratio |
+|---|---:|---:|---:|
+| 200 ops, payloads `op-0`..`op-199` (the `demo30` log) | 5 899 B | 1 897 B | 3.11× |
+| 3 repetitive ops | 1 161 B | 150 B | 7.74× |
+| 64 repetitive ops | 24 585 B | 1 466 B | 16.77× |
+| 200 repetitive ops | 76 809 B | 4 410 B | 17.42× |
+
+The store test (`compress_tests.blood`) asserts only the >4× ratio on the 64-op shape; the README's
+"16–17×" is the 64-op and 200-op rows above.
+
 ## Caveats
 
 - Single host, single wall-clock run per row; no medians, percentiles, or repetition counts are in

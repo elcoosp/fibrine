@@ -2,7 +2,7 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 198 tests, a 600-schedule differential run against Yjs, Automerge and Loro, and 114 000 fuzz cases pass on Blood 0.0.25.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 198 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.25, on top of a 114 000-case seeded fuzz campaign.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
@@ -50,7 +50,7 @@ blood test
 ```text
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=171 executed=38 passed=171 failed=0 skipped=0 refused=0 cached=133
+ok listed=0 picked=198 executed=198 passed=198 failed=0 skipped=0 refused=0
 ```
 
 Watch the prover itself, on the models alone:
@@ -102,11 +102,11 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 
 - **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Ten models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, sync linearizability.
 - **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
-- **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase sends at most 3.7% of a full-log broadcast (`fibrine.sync/chaos_tests.blood`).
+- **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
 - **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as columnar (SoA) cells with a BLAKE3 content address, and ships a Snappy frame codec that compresses repetitive logs 16–17×; `fibrine.persist` round-trips that log through `pkg/kv`.
 - **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/differential.md)).
-- **Fuzzed, not just tested.** 34 seeded suites and 114 000 cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md)).
+- **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.25).
 
 ## How it works
 
@@ -218,7 +218,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 ## Status
 
 > [!IMPORTANT]
-> fibrine is pre-1.0 (`0.1.0`) and tracks the pre-alpha Blood compiler pinned to 0.0.25. No release tag has been cut yet; depend on `main`.
+> fibrine is pre-1.0 (`0.1.0`, tagged) and tracks the pre-alpha Blood compiler pinned to 0.0.25. Pin the `v0.1.0` tag or track `main`.
 
 - **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (198 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.
@@ -235,7 +235,7 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 | [`CLAIMS.md`](CLAIMS.md) | every claim and where it is checked |
 | [`ROADMAP.md`](ROADMAP.md) | waves W0–W8 and their gates |
 | [`docs/differential.md`](docs/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
-| [`docs/fuzzing.md`](docs/fuzzing.md) | 34 seeded suites, 114 000 cases, 0 failures |
+| [`docs/fuzzing.md`](docs/fuzzing.md) | the 114 000-case seeded campaign (Blood 0.0.23), 0 failures |
 | [`docs/coag.md`](docs/coag.md) | coag targets, gate campaigns, coverage ratchet |
 | [`docs/clot.md`](docs/clot.md) | SQLite op-log persistence through clot |
 | [`docs/errors.md`](docs/errors.md) | error codes, help lines and rendering with thrombin |
