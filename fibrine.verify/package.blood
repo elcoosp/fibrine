@@ -17,6 +17,7 @@ Package {
         Dep { name: "fibrine.richtext" }
         Dep { name: "fibrine.sync" }
         Dep { name: "fibrine.store" }
+        Dep { name: "fibrine.undo" }
         Dep { name: "verify", source: .Blood }
     ]
 }
