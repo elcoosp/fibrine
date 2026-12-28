@@ -1,0 +1,13 @@
+/// demo30 — the 30-second fibrine demo: concurrent edits converge, Merkle sync moves one op.
+Package {
+    name: "demo30"
+    version: "0.1.0"
+    entry: "demo30.main"
+    caps: [.Stdio]
+    test_caps: [.Stdio]
+    deps: [
+        Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.text" }
+        Dep { name: "fibrine.sync" }
+    ]
+}

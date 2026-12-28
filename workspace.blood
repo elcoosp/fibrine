@@ -6,5 +6,5 @@ Workspace {
         Grant { via: ["coag.campaign", "coag.fit"], caps: [.Fs] }
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
     ]
-    members: ["fibrine.clot", "fibrine.fuzz", "fibrine.core", "fibrine.text", "fibrine.doc", "fibrine.sync", "fibrine.undo", "fibrine.store", "fibrine.persist", "fibrine.verify", "fibrine.obs", "examples/quickstart", "examples/collab-doc", "fibrine.richtext", "fibrine.wasm"]
+    members: ["examples/demo30", "fibrine.clot", "fibrine.fuzz", "fibrine.core", "fibrine.text", "fibrine.doc", "fibrine.sync", "fibrine.undo", "fibrine.store", "fibrine.persist", "fibrine.verify", "fibrine.obs", "examples/quickstart", "examples/collab-doc", "fibrine.richtext", "fibrine.wasm"]
 }

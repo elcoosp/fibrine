@@ -61,6 +61,22 @@ ok listed=0 picked=9 executed=9 passed=9 failed=0 skipped=0 refused=0
 ```
 
 <details>
+<summary>The 30-second demo: concurrent edits converge, Merkle sync moves one op</summary>
+
+```bash
+blood run demo30.main
+```
+
+```text
+1. concurrent edit: agent 1 appends " ships", agent 2 prepends "one "
+2. merge: converged=true text="one fibrine ships"
+3. merkle sync: 200-op log vs a peer missing 1 op -> sent=[0, 1] ops, logs equal=true
+```
+
+Source: [`examples/demo30`](examples/demo30).
+</details>
+
+<details>
 <summary>Run the full stack: document, text, sync, undo and persistence</summary>
 
 ```bash
