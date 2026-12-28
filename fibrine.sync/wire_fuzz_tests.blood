@@ -16,19 +16,35 @@ priv fn fwh_sync_status(bytes: [u8]) -> str {
         WireError.TrailingBytes => "trailing",
         WireError.InvalidTag => "tag",
         WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
     }
 }
 
 /// Decode status tag for a Fugue operation frame.
-priv fn fwh_fugue_status(bytes: [u8]) -> str {
+priv fn fwh_fugue_status(record_id: fibrine.core.OpId, bytes: [u8]) -> str {
     try {
-        let _op: fibrine.text.FugueOp = decode_fugue_op(bytes)?
+        let _op: fibrine.text.FugueOp = decode_fugue_op(record_id, bytes)?
         "ok"
     } catch {
         WireError.Truncated => "truncated",
         WireError.TrailingBytes => "trailing",
         WireError.InvalidTag => "tag",
         WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
+    }
+}
+
+/// Decode status tag for an RGA text operation frame.
+priv fn fwh_text_status(record_id: fibrine.core.OpId, bytes: [u8]) -> str {
+    try {
+        let _op: fibrine.text.TextOp = decode_text_op(record_id, bytes)?
+        "ok"
+    } catch {
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
     }
 }
 
@@ -70,10 +86,16 @@ priv fn fwh_one_op_frame(plen: u32, payload: [u8]) -> Vec<u8> {
     out
 }
 
+priv fn fwh_ok(status: str) -> bool {
+    status == "ok" || status == "truncated" || status == "trailing" || status == "tag" || status == "op" || status == "overlong"
+}
+
 test "wire hostile: empty, tiny and random buffers fail cleanly" (seed: u64) {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 11u64, 3u64)
     let empty: Vec<u8> = []
     assert fwh_sync_status(empty) == "truncated"
-    assert fwh_fugue_status(empty) == "truncated"
+    assert fwh_fugue_status(rec, empty) == "truncated"
+    assert fwh_text_status(rec, empty) == "truncated"
 
     for n in 1..=8u64 {
         let zeros: Vec<u8> = []
@@ -87,8 +109,18 @@ test "wire hostile: empty, tiny and random buffers fail cleanly" (seed: u64) {
         for k in 0..6u64 {
             let rnd: Vec<u8> = fwh_random(n, seed * 17u64 + k * 3u64 + n)
             assert fwh_sync_status(rnd) == "truncated"
-            let fs: str = fwh_fugue_status(rnd)
-            assert fs == "truncated" || fs == "tag"
+            let fs: str = fwh_fugue_status(rec, rnd)
+            assert fwh_ok(fs)
+            if fs == "ok" {
+                let op: fibrine.text.FugueOp = decode_fugue_op(rec, rnd)?
+                assert encode_fugue_op(rec, op) == rnd
+            }
+            let ts: str = fwh_text_status(rec, rnd)
+            assert fwh_ok(ts)
+            if ts == "ok" {
+                let op: fibrine.text.TextOp = decode_text_op(rec, rnd)?
+                assert encode_text_op(rec, op) == rnd
+            }
         }
     }
 }
@@ -146,72 +178,184 @@ test "wire hostile: crafted payload lengths claiming large sizes fail cleanly" {
 }
 
 test "wire hostile: Fugue frames reject bad tags, flags, truncation and trailing bytes" {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 11u64, 3u64)
+
     // Every tag other than 0 (insert) and 1 (delete) is invalid.
     for tag in 2u64..=255u64 {
         let b: Vec<u8> = [tag.to_u8()]
-        assert fwh_fugue_status(b) == "tag"
+        assert fwh_fugue_status(rec, b) == "tag"
     }
 
-    // A minimal insert (no origins) is 27 bytes; every strict prefix is truncated.
-    let ins: Vec<u8> = [0u8]
-    for _i in 0..20u64 { ins.push(0u8) }
-    ins.push(0u8)
-    ins.push(0u8)
-    ins.push(0u8)
-    ins.push(0u8)
-    ins.push(0u8)
-    ins.push(0u8)
-    assert fwh_fugue_status(ins) == "ok"
-    let ins_op: fibrine.text.FugueOp = decode_fugue_op(ins)?
-    assert encode_fugue_op(ins_op) == ins
+    // A minimal insert (no origins, ch 0) is 4 bytes: tag, two flags, one varint ch.
+    let ins: Vec<u8> = [0u8, 0u8, 0u8, 0u8]
+    assert fwh_fugue_status(rec, ins) == "ok"
+    let ins_op: fibrine.text.FugueOp = decode_fugue_op(rec, ins)?
+    assert ins_op == fibrine.text.FugueOp.Insert { id: rec, left: Option.None, right: Option.None, ch: 0u32 }
+    assert encode_fugue_op(rec, ins_op) == ins
     for cut in 0..ins.len() {
         let prefix: Vec<u8> = ins.slice(0u64, cut)
-        assert fwh_fugue_status(prefix) == "truncated"
+        assert fwh_fugue_status(rec, prefix) == "truncated"
     }
     let ins_trailing: Vec<u8> = ins.clone()
     ins_trailing.push(0u8)
-    assert fwh_fugue_status(ins_trailing) == "trailing"
+    assert fwh_fugue_status(rec, ins_trailing) == "trailing"
+
+    // An origin is five bytes relative to the record id (agent, time delta, seq delta).
+    let with_left: fibrine.text.FugueOp = fibrine.text.FugueOp.Insert {
+        id: rec,
+        left: Option.Some(fibrine.core.OpId.new(7u32, 11u64, 4u64)),
+        right: Option.None,
+        ch: 65u32,
+    }
+    let wired: Vec<u8> = encode_fugue_op(rec, with_left)
+    let want: Vec<u8> = [0u8, 1u8, 7u8, 0u8, 2u8, 0u8, 65u8]
+    assert wired == want
+    let back: fibrine.text.FugueOp = decode_fugue_op(rec, wired)?
+    assert back == with_left
+    assert encode_fugue_op(rec, back) == wired
 
     // Invalid left flag.
-    let bad_left: Vec<u8> = [0u8]
-    for _i in 0..20u64 { bad_left.push(0u8) }
-    bad_left.push(2u8)
-    for _i in 0..6u64 { bad_left.push(0u8) }
-    assert fwh_fugue_status(bad_left) == "tag"
+    let bad_left: Vec<u8> = [0u8, 2u8]
+    assert fwh_fugue_status(rec, bad_left) == "tag"
 
     // Invalid right flag.
-    let bad_right: Vec<u8> = [0u8]
-    for _i in 0..20u64 { bad_right.push(0u8) }
-    bad_right.push(0u8)
-    bad_right.push(2u8)
-    for _i in 0..4u64 { bad_right.push(0u8) }
-    assert fwh_fugue_status(bad_right) == "tag"
+    let bad_right: Vec<u8> = [0u8, 0u8, 2u8]
+    assert fwh_fugue_status(rec, bad_right) == "tag"
 
     // Left flag set but the left origin id is cut short.
-    let cut_left: Vec<u8> = [0u8]
-    for _i in 0..20u64 { cut_left.push(0u8) }
-    cut_left.push(1u8)
-    for _i in 0..10u64 { cut_left.push(0u8) }
-    assert fwh_fugue_status(cut_left) == "truncated"
+    let cut_left: Vec<u8> = [0u8, 1u8]
+    assert fwh_fugue_status(rec, cut_left) == "truncated"
+    let cut_left2: Vec<u8> = [0u8, 1u8, 7u8, 0u8]
+    assert fwh_fugue_status(rec, cut_left2) == "truncated"
 
-    // A delete frame is exactly 21 bytes.
-    let del: Vec<u8> = [1u8]
-    for _i in 0..20u64 { del.push(0u8) }
-    assert fwh_fugue_status(del) == "ok"
-    let del_op: fibrine.text.FugueOp = decode_fugue_op(del)?
-    assert encode_fugue_op(del_op) == del
-    let del_short: Vec<u8> = del.slice(0u64, 20u64)
-    assert fwh_fugue_status(del_short) == "truncated"
-    let del_long: Vec<u8> = del.clone()
-    del_long.push(0u8)
-    assert fwh_fugue_status(del_long) == "trailing"
+    // A delete frame targeting its own record id is 4 bytes.
+    let del: Vec<u8> = [1u8, 7u8, 0u8, 0u8]
+    assert fwh_fugue_status(rec, del) == "ok"
+    let del_op: fibrine.text.FugueOp = decode_fugue_op(rec, del)?
+    assert del_op == fibrine.text.FugueOp.Delete { target: rec }
+    assert encode_fugue_op(rec, del_op) == del
     for cut in 0..del.len() {
         let prefix: Vec<u8> = del.slice(0u64, cut)
-        assert fwh_fugue_status(prefix) == "truncated"
+        assert fwh_fugue_status(rec, prefix) == "truncated"
     }
+    let del_long: Vec<u8> = del.clone()
+    del_long.push(0u8)
+    assert fwh_fugue_status(rec, del_long) == "trailing"
+}
+
+test "wire hostile: RGA frames round-trip and reject bad tags, truncation and trailing bytes" {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 11u64, 3u64)
+
+    for tag in 2u64..=255u64 {
+        let b: Vec<u8> = [tag.to_u8()]
+        assert fwh_text_status(rec, b) == "tag"
+    }
+
+    // A minimal insert (no origin, ch 0) is 3 bytes: tag, flag, one varint ch.
+    let ins: Vec<u8> = [0u8, 0u8, 0u8]
+    assert fwh_text_status(rec, ins) == "ok"
+    let ins_op: fibrine.text.TextOp = decode_text_op(rec, ins)?
+    assert ins_op == fibrine.text.TextOp.Insert { id: rec, origin: Option.None, ch: 0u32 }
+    assert encode_text_op(rec, ins_op) == ins
+    for cut in 0..ins.len() {
+        let prefix: Vec<u8> = ins.slice(0u64, cut)
+        assert fwh_text_status(rec, prefix) == "truncated"
+    }
+    let ins_trailing: Vec<u8> = ins.clone()
+    ins_trailing.push(0u8)
+    assert fwh_text_status(rec, ins_trailing) == "trailing"
+
+    // Origin relative to the record id: agent 7, time delta 0, seq delta +1, ch 65.
+    let with_origin: fibrine.text.TextOp = fibrine.text.TextOp.Insert {
+        id: rec,
+        origin: Option.Some(fibrine.core.OpId.new(7u32, 11u64, 4u64)),
+        ch: 65u32,
+    }
+    let wired: Vec<u8> = encode_text_op(rec, with_origin)
+    let want: Vec<u8> = [0u8, 1u8, 7u8, 0u8, 2u8, 65u8]
+    assert wired == want
+    let back: fibrine.text.TextOp = decode_text_op(rec, wired)?
+    assert back == with_origin
+    assert encode_text_op(rec, back) == wired
+
+    let bad_flag: Vec<u8> = [0u8, 2u8]
+    assert fwh_text_status(rec, bad_flag) == "tag"
+    let cut_origin: Vec<u8> = [0u8, 1u8, 7u8]
+    assert fwh_text_status(rec, cut_origin) == "truncated"
+
+    let del: Vec<u8> = [1u8, 7u8, 0u8, 0u8]
+    assert fwh_text_status(rec, del) == "ok"
+    let del_op: fibrine.text.TextOp = decode_text_op(rec, del)?
+    assert del_op == fibrine.text.TextOp.Delete { target: rec }
+    assert encode_text_op(rec, del_op) == del
+    for cut in 0..del.len() {
+        let prefix: Vec<u8> = del.slice(0u64, cut)
+        assert fwh_text_status(rec, prefix) == "truncated"
+    }
+    let del_long: Vec<u8> = del.clone()
+    del_long.push(0u8)
+    assert fwh_text_status(rec, del_long) == "trailing"
+
+    // ch is a uleb code point: the maximum scalar value takes three minimal bytes.
+    let max_ch: fibrine.text.TextOp = fibrine.text.TextOp.Insert { id: rec, origin: Option.None, ch: 0x10ffffu32 }
+    let max_wire: Vec<u8> = encode_text_op(rec, max_ch)
+    assert max_wire.len() == 5u64
+    assert max_wire[2] == 0xffu8 && max_wire[3] == 0xffu8 && max_wire[4] == 0x43u8
+    let max_back: fibrine.text.TextOp = decode_text_op(rec, max_wire)?
+    assert max_back == max_ch
+    assert encode_text_op(rec, max_back) == max_wire
+}
+
+test "wire hostile: non-minimal varints and out-of-range fields fail with typed errors" {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 11u64, 3u64)
+
+    // ch = 0 encoded in two bytes instead of one.
+    let non_min_ch: Vec<u8> = [0u8, 0u8, 0x80u8, 0x00u8]
+    assert fwh_text_status(rec, non_min_ch) == "overlong"
+    // agent 7 encoded in two bytes inside a delete target.
+    let non_min_agent: Vec<u8> = [1u8, 0x87u8, 0x00u8, 0u8, 0u8]
+    assert fwh_text_status(rec, non_min_agent) == "overlong"
+    // ch varint cut short.
+    let short_ch: Vec<u8> = [0u8, 0u8, 0x80u8]
+    assert fwh_text_status(rec, short_ch) == "truncated"
+    // ch varint overflowing 64 bits.
+    let overflow_ch: Vec<u8> = [0u8, 0u8]
+    for _i in 0..9u64 { overflow_ch.push(0xffu8) }
+    overflow_ch.push(0x02u8)
+    assert fwh_text_status(rec, overflow_ch) == "overlong"
+    // ch above U+10FFFF is not a code point.
+    let bad_cp: Vec<u8> = [0u8, 0u8, 0x80u8, 0x80u8, 0x44u8]
+    assert fwh_text_status(rec, bad_cp) == "op"
+    // Agent above u32 max.
+    let bad_agent: Vec<u8> = [1u8, 0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x10u8, 0u8, 0u8]
+    assert fwh_fugue_status(rec, bad_agent) == "op"
+    // Same non-minimal varint in a Fugue frame.
+    let non_min_fugue: Vec<u8> = [0u8, 0u8, 0u8, 0x80u8, 0x00u8]
+    assert fwh_fugue_status(rec, non_min_fugue) == "overlong"
+}
+
+test "wire hostile: relative ids round-trip across the whole u64 delta range" {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(4294967295u32, 18446744073709551615u64, 18446744073709551615u64)
+    let far: fibrine.core.OpId = fibrine.core.OpId.new(0u32, 0u64, 0u64)
+    let op: fibrine.text.FugueOp = fibrine.text.FugueOp.Insert {
+        id: rec,
+        left: Option.Some(far),
+        right: Option.Some(rec),
+        ch: 0x10ffffu32,
+    }
+    let bytes: Vec<u8> = encode_fugue_op(rec, op)
+    let back: fibrine.text.FugueOp = decode_fugue_op(rec, bytes)?
+    assert back == op
+    assert encode_fugue_op(rec, back) == bytes
+    let text_op: fibrine.text.TextOp = fibrine.text.TextOp.Insert { id: rec, origin: Option.Some(far), ch: 0x10ffffu32 }
+    let text_bytes: Vec<u8> = encode_text_op(rec, text_op)
+    let text_back: fibrine.text.TextOp = decode_text_op(rec, text_bytes)?
+    assert text_back == text_op
+    assert encode_text_op(rec, text_back) == text_bytes
 }
 
 test "wire hostile: random byte buffers never trap and accepted frames re-encode canonically" (seed: u64) {
+    let rec: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 11u64, 3u64)
     for round in 0..160u64 {
         let st: Vec<u64> = [fwh_next(seed + round + 5u64)]
         let n: u64 = st[0] % 96u64
@@ -223,12 +367,19 @@ test "wire hostile: random byte buffers never trap and accepted frames re-encode
         } else {
             assert ss == "truncated" || ss == "tag" || ss == "op" || ss == "trailing"
         }
-        let fs: str = fwh_fugue_status(buf)
+        let fs: str = fwh_fugue_status(rec, buf)
         if fs == "ok" {
-            let op: fibrine.text.FugueOp = decode_fugue_op(buf)?
-            assert encode_fugue_op(op) == buf
+            let op: fibrine.text.FugueOp = decode_fugue_op(rec, buf)?
+            assert encode_fugue_op(rec, op) == buf
         } else {
-            assert fs == "truncated" || fs == "tag" || fs == "trailing"
+            assert fs == "truncated" || fs == "tag" || fs == "trailing" || fs == "op" || fs == "overlong"
+        }
+        let ts: str = fwh_text_status(rec, buf)
+        if ts == "ok" {
+            let op: fibrine.text.TextOp = decode_text_op(rec, buf)?
+            assert encode_text_op(rec, op) == buf
+        } else {
+            assert ts == "truncated" || ts == "tag" || ts == "trailing" || ts == "op" || ts == "overlong"
         }
     }
 

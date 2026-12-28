@@ -4,6 +4,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- `fibrine.sync` compact text payload codec v2: `encode_fugue_op`/`decode_fugue_op` and the new
+  `encode_text_op`/`decode_text_op` take the record `OpId` as context and stop repeating it in the
+  payload; inner ids are `(agent uleb, time ZigZag delta uleb, seq ZigZag delta uleb)` and `ch` is
+  a canonical uleb code point. Non-minimal varints fail with `WireError.Overlong` (FIBW-005).
+  A 1000-insert log shrinks from 49 011 B to 9 011 B for RGA and 70 011 B to 13 011 B for Fugue.
 - Toolchain pin raised to Blood 0.0.26 (`blood rewrite --to 0.0.26`: only `workspace.blood`
   changed; no source migration needed). `blood pkg update` refreshed the lock (`pkg/*` 0.0.26
   store vintage, coag v0.1.1).

@@ -22,3 +22,22 @@ test "e2e: two Fugue replicas sync through the Merkle protocol and converge" {
     assert t.contains("hello") && t.contains("world")
     assert t == "helloworld" || t == "worldhello"
 }
+
+test "e2e: two RGA text replicas sync through the Merkle protocol and converge" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let la: OpLog = OpLog.new()
+    let lb: OpLog = OpLog.new()
+    let oa: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "hello")
+    log_text_ops(mut la, oa)
+    let ob: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, 0u64, "world")
+    log_text_ops(mut lb, ob)
+    let sent: Vec<u64> = sync_round(mut la, mut lb)
+    assert sent[0] == 5u64 && sent[1] == 5u64
+    assert logs_equal(la, lb)
+    replay_text(mut a, la)
+    replay_text(mut b, lb)
+    assert fibrine.text.TextReplica.text(a) == fibrine.text.TextReplica.text(b)
+    let t: str = fibrine.text.TextReplica.text(a)
+    assert t.contains("hello") && t.contains("world")
+}
