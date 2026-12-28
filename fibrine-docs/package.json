@@ -1,0 +1,24 @@
+{
+  "name": "fibrine-docs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "blood-docs generate",
+    "dev": "blood-docs generate && astro dev",
+    "build": "blood-docs generate && astro build",
+    "preview": "astro preview",
+    "check": "astro check --minimumFails error"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.1",
+    "@elcoosp/blood-docs": "file:../../blood-docs",
+    "@elcoosp/docs-toolkit": "^1.8.0",
+    "astro": "^7.4.13"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "typescript": "^6.0.3"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

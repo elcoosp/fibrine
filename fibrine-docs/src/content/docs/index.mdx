@@ -1,0 +1,74 @@
+---
+title: "fibrine documentation"
+description: "A CRDT library for Blood whose merge laws are proven in-language, not argued on paper."
+template: splash
+hero:
+  title: "fibrine"
+  tagline: "A CRDT library for Blood whose merge laws are proven in-language, not argued on paper."
+  image:
+    file: ../../assets/logo.png
+    alt: "fibrine logo"
+  actions:
+    - text: Quickstart
+      link: /tutorials/quickstart/
+      icon: right-arrow
+    - text: API reference
+      link: /reference/api/
+      icon: open-book
+      variant: minimal
+---
+import { Badge, LinkCard } from '@astrojs/starlight/components';
+import { DiataxisGrid } from '@elcoosp/docs-toolkit/components';
+
+<Badge text="Blood 0.0.26" variant="danger" /> <Badge text="37 of 37 gates green" variant="success" />
+
+A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.
+
+<DiataxisGrid stagger items={[
+  {
+    "title": "Build your first project",
+    "description": "Follow the golden path: install fibrine, fetch the workspace and run the quickstart.",
+    "href": "/tutorials/quickstart/",
+    "icon": "rocket"
+  },
+  {
+    "title": "Solve a specific task",
+    "description": "How-to guides for the parts of the library you reach for day to day.",
+    "href": "/guides/benchmarks/",
+    "icon": "puzzle"
+  },
+  {
+    "title": "Look something up",
+    "description": "The generated API reference and the 37 property gates that guard this repository.",
+    "href": "/reference/api/",
+    "icon": "open-book"
+  },
+  {
+    "title": "Understand the design",
+    "description": "Architecture, threat model and the reasoning behind the design.",
+    "href": "/explanation/threat-model/",
+    "icon": "information"
+  }
+] />
+
+## At a glance
+
+- **Gates:** 37 green of 37 tracked in `STATUS.md`.
+- **Public API:** 297 documented items across 13 packages, generated from the source.
+- **Toolchain:** Blood 0.0.26.
+- **Generated pages:** 34 pages from this repository's README, `docs/` and module doc comments.
+
+## Features
+
+- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Ten models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, sync linearizability.
+- **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
+- **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
+- **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
+- **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as columnar (SoA) cells with a BLAKE3 content address, and ships a Snappy frame codec that compresses repetitive logs 16–17×; `fibrine.persist` round-trips that log through `pkg/kv`.
+- **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 (`docs/differential.md`).
+
+## Next steps
+
+<LinkCard title="Quickstart" href="/tutorials/quickstart/" description="Install the toolchain, fetch the workspace and run the first example." />
+<LinkCard title="Gates and status" href="/reference/gates/" description="Every invariant and proof gate with its status and evidence." />
+<LinkCard title="API reference" href="/reference/api/" description="Every public type and function, extracted from the doc comments." />

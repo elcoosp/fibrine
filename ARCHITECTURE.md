@@ -51,7 +51,7 @@ fibrine.richtext  Peritext-style marks (bold, italic, link, comment) on an RGA s
 fibrine.doc       collaborative document: LWW scalars, recursive nested maps, collaborative text
 fibrine.sync      state vector, Merkle range reconciliation (pkg/merkle), sync protocol
 fibrine.undo      local-aware undo/redo over text edits
-fibrine.store     columnar (SoA) op-log encoding, content-addressed by BLAKE3
+fibrine.store     varint-column op-log encoding + FIBS state snapshot, content-addressed by BLAKE3
 fibrine.verify    convergence models, linearizability, differential tests, mutation gate
 fibrine.obs       deterministic merge workload + throughput bench
 ```
@@ -127,6 +127,16 @@ non-canonical varint, an unsorted agent table or a column that overruns the log.
 `encode(decode(encode(log))) == encode(log)`. `log_digest` is the BLAKE3 content address of the
 encoding. Agent interning plus delta columns take the framing from 24 bytes per operation in the
 flat layout to about 3 bytes for a single-agent log.
+
+A second codec, `FIBS` (`fibrine.store/snapshot.blood`), encodes the *state* rather than the
+history: for `Rga` and `Fugue`, an ascending agent table with the per-agent max seq (a state
+vector a peer can `covers`-check), the character table in canonical document order with RLE agent
+indices, ZigZag-delta `time`/`seq`, uleb code points, a deleted bitmap and origin columns as
+back-distances, then the sorted tombstones. Values that a back-distance cannot express (a forward
+Fugue `right`, a dangling origin from a partial replica) use the reserved distance `1` and carry
+the full id, so the round-trip is exact and the canonical output still picks the short form.
+Snapshots are for storage and for handing a newcomer the document; the op log stays the sync unit
+because Merkle leaves are payload hashes.
 
 ### 2.6 fibrine.undo
 

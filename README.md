@@ -2,14 +2,14 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 198 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.26, on top of a 114 000-case seeded fuzz campaign.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 217 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.26, on top of a 114 000-case seeded fuzz campaign.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.26-B3122E?style=flat-square" alt="Blood toolchain 0.0.26"/></a>
-    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-198%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-217%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
     <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9710-B3122E?style=flat-square" alt="Ten Proof.Proved convergence models"/></a>
   </p>
@@ -50,7 +50,7 @@ blood test
 ```text
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=198 executed=198 passed=198 failed=0 skipped=0 refused=0
+ok listed=0 picked=217 executed=66 passed=217 failed=0 skipped=0 refused=0
 ```
 
 Watch the prover itself, on the models alone:
@@ -104,7 +104,7 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 - **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
 - **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
-- **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as columnar (SoA) cells with a BLAKE3 content address, and ships a Snappy frame codec that compresses repetitive logs 16–17×; `fibrine.persist` round-trips that log through `pkg/kv`.
+- **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as varint delta columns with an interned agent table and a BLAKE3 content address, ships a Snappy frame codec, and has a separate state snapshot codec (`FIBS`): a 1000-char document is 5.9 KB (RGA) / 6.9 KB (Fugue) as a snapshot and 10.6 KB / 16.0 KB as a replayable op log, against 69.8 KB / 90.5 KB before. `fibrine.persist` round-trips that log through `pkg/kv`.
 - **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/differential.md)).
 - **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.26).
 
@@ -188,7 +188,7 @@ typed errors.
 | `fibrine.doc` | `DocMap` collaborative document |
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
 | `fibrine.undo` | local-aware `UndoStack` and `UndoGroup` |
-| `fibrine.store` | columnar op-log encoding, Snappy frame codec, BLAKE3 content address |
+| `fibrine.store` | varint-column op-log encoding, `FIBS` state snapshot codec, Snappy frame codec, BLAKE3 content address |
 | `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (`caps: [.Fs]`) |
 | `fibrine.clot` | SQLite operation-log store through the clot ORM |
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
@@ -224,7 +224,7 @@ Mac mini never went below load 47 while it ran, so the numbers wait for a quiet 
 > [!IMPORTANT]
 > fibrine is pre-1.0 (`0.1.0`, tagged) and tracks the pre-alpha Blood compiler pinned to 0.0.26. Pin the `v0.1.0` tag or track `main`.
 
-- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (198 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
+- **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (217 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.
 - **HOL scan:** 92/100 (A), gate clear. Three accepted findings are disclosed in [`SECURITY.md`](SECURITY.md): BLAKE3 content addressing in `fibrine.store`, the `pkg/merkle` dependency in `fibrine.sync`, and the single wasm export hook in `fibrine.wasm`.
 - **Performance record:** `bench/ledger.jsonl` and [`docs/performance.md`](docs/performance.md) — `OrSet.merge` at 492 307 ops/s in release (n = 200, Mac mini arm64), Fugue append 146.7× faster at n = 1000 after the complexity pass.

@@ -27,6 +27,16 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   from 5 899 B to 1 701 B, Snappy 1 897 B to 981 B). The decoder rejects a non-canonical varint,
   an unsorted agent table and any column that overruns the log (`StoreError.Corrupt`, FIBC-005).
   The naive oracle in `fibrine.verify` was rewritten for v2; the flat v1 layout is gone.
+- Compact text-op payloads in `fibrine.sync`: a payload no longer repeats the record's 20-byte
+  `OpId` nor its origin's — both are encoded relative to the record (`encode_text_op` /
+  `decode_text_op`, `encode_fugue_op` / `decode_fugue_op`, which now take the record id as
+  context). 1000 RGA inserts: 49 011 B -> 9 011 B; 1000 Fugue inserts: 70 011 B -> 13 011 B.
+  Non-minimal or overflowing varints are rejected with `WireError.Overlong` (FIBW-005).
+- New `FIBS` state snapshot codec for `Rga` and `Fugue` (`fibrine.store/snapshot.blood`):
+  `encode_snapshot` / `decode_snapshot`, `encode_rga_snapshot` / `encode_fugue_snapshot`,
+  `snapshot_state_vector`. A 1000-char document is 4 142 B (RGA) / 5 142 B (Fugue) as sequential
+  appends and 5 927 B / 6 879 B at random positions, against 69 789 B / 90 509 B as the op log
+  before the v2 codecs.
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 

@@ -186,25 +186,20 @@ differ across hosts, so compare ratios and the SLO bounds, not raw nanoseconds.
 
 ## Encoding sizes
 
-Measured 2026-12-28 with the `FIBL` v2 codec (agent table + varint delta columns; a scratch probe
-in a copy of `fibrine.core`, `fibrine.sync`, `fibrine.store`):
+Measured 2026-12-29 on the merged tree (Blood 0.0.26), 1000 single-character inserts at random
+positions into one replica, measured inside `fibrine.store` with a temporary probe test:
 
-| Log | `encode_log` | `encode_log_compressed` | flat v1 `encode_log` |
-|---|---:|---:|---:|
-| 200 ops, payloads `op-0`..`op-199` (the `demo30` log) | 1 701 B | 981 B | 5 899 B |
-| 1000 ops × 46 B payloads (the RGA insert width) | 49 011 B | 2 368 B | 69 789 B |
-| 1000 ops × 67 B payloads (the Fugue insert width) | 70 011 B | 3 350 B | 90 509 B |
-| 1000 ops × 4 B payloads | 7 011 B | 375 B | 24 009 B |
+| | RGA (`TextReplica`) | Fugue (`FugueReplica`) |
+|---|---:|---:|
+| `encode_log` (op log, `FIBL` v2 + compact payloads) | 10 569 B | 15 984 B |
+| `encode_log_compressed` | 4 454 B | 8 525 B |
+| `encode_snapshot` (`FIBS` state snapshot) | 5 927 B | 6 879 B |
+| op log before the v2 codecs (flat v1, full-id payloads) | 69 789 B | 90 509 B |
 
-The v2 framing is 6 bytes of header + 3 bytes per operation in a single-agent log, against 24 bytes
-per operation in v1: −30% on the 46-byte RGA log and −23% on the 67-byte Fugue log. What was left
-was mostly payload: each payload repeated the 20-byte `OpId` twice (its own and its origin).
-
-With the v2 text payload codec (record id as context, relative ids, uleb code point) the same
-1000-op logs encode to 9 011 B for the RGA insert shape and 13 011 B for the Fugue insert shape;
-the 200-op `demo30` log is unchanged at 1 701 B because its payloads are raw bytes, not text ops.
-A state snapshot codec is the next lever (see [`benchmarks.md`](benchmarks.md) and the design notes
-in STATUS.md).
+Sequential single-character appends are smaller still (RGA log 9 011 B, snapshot 4 142 B; Fugue log
+13 011 B, snapshot 5 142 B). For reference, the same 1000-edit workload costs Yjs 15 610 B, Loro
+8 297 B and Automerge 4 899 B as state snapshots (all measured on a shared host — see
+[`benchmarks.md`](benchmarks.md)).
 
 The store test (`compress_tests.blood`) asserts only a >4× ratio on a repetitive 64-op shape.
 

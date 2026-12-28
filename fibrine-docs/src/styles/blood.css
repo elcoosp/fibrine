@@ -1,0 +1,180 @@
+/*
+ * Blood documentation identity.
+ *
+ * Matches blood-lang.org: near-black paper (#090909), panel #131211, crimson
+ * #D90429 / #B3122E for the accent and links, OpenMono for text and Anton for
+ * display titles. Fonts are SIL Open Font License, shipped under /fonts.
+ */
+
+@font-face {
+  font-family: OpenMono;
+  src: url('/fonts/openmono-kinky-400.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: OpenMono;
+  src: url('/fonts/openmono-brand-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'OpenMono Cond';
+  src: url('/fonts/openmono-cond-500.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Anton;
+  src: url('/fonts/anton.woff2') format('woff2');
+  font-display: swap;
+}
+
+:root {
+  --sl-font: 'OpenMono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sl-font-mono: 'OpenMono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --blood-crimson: #d90429;
+  --blood-crimson-deep: #b3122e;
+  --blood-red: #dc1f3a;
+  --blood-bright-red: #ff4258;
+  --blood-bg: #090909;
+  --blood-panel: #131211;
+  --blood-text: #f0f0f0;
+  --blood-muted: #8a8a8a;
+  --blood-display: 'Anton', Impact, sans-serif;
+  --blood-cond: 'OpenMono Cond', 'OpenMono', ui-monospace, monospace;
+
+  --sl-color-accent-low: #fbe3e8;
+  --sl-color-accent: #b3122e;
+  --sl-color-accent-high: #6f0a1c;
+}
+
+[data-theme='dark'] {
+  --sl-color-accent-low: #3a0a12;
+  --sl-color-accent: #d90429;
+  --sl-color-accent-high: #ff8a96;
+
+  --sl-color-bg: #090909;
+  --sl-color-bg-nav: #0c0b0b;
+  --sl-color-bg-sidebar: #0c0b0b;
+  --sl-color-bg-inline-code: #1b1414;
+  --sl-color-hairline: #2a1216;
+  --sl-color-hairline-light: #33161b;
+  --sl-color-hairline-shade: #160a0c;
+}
+
+::selection {
+  background: var(--blood-crimson);
+  color: #fff;
+}
+
+h1,
+h2,
+h3,
+h4,
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3 {
+  letter-spacing: -0.01em;
+}
+
+.sl-markdown-content h2,
+.sl-markdown-content h3 {
+  font-family: var(--blood-cond);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.site-title {
+  font-family: var(--blood-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--blood-crimson);
+}
+
+[data-theme='dark'] .site-title {
+  color: var(--blood-crimson);
+}
+
+.site-title img {
+  max-height: 1.75rem;
+}
+
+/* Splash hero: Anton wordmark on the near-black paper, crimson actions. */
+.hero {
+  padding-block: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.hero h1 {
+  font-family: var(--blood-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--blood-crimson);
+  line-height: 1;
+}
+
+.hero .tagline {
+  font-family: var(--sl-font);
+  color: var(--sl-color-gray-2);
+}
+
+[data-theme='dark'] .hero .tagline {
+  color: #b9b3b3;
+}
+
+.hero img,
+.hero picture img {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.sl-link-button.primary {
+  background: var(--blood-crimson);
+  border-color: var(--blood-crimson);
+  color: #fff;
+}
+
+.sl-link-button.primary:hover {
+  background: var(--blood-crimson-deep);
+  border-color: var(--blood-crimson-deep);
+}
+
+[data-theme='dark'] a:hover {
+  color: #fff;
+}
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+  border-color: #3a1419;
+}
+
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+  border-inline-start-color: var(--blood-crimson);
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) thead th {
+  background: var(--blood-panel);
+  font-family: var(--blood-cond);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.blood-status-card {
+  border: 1px solid var(--sl-color-hairline-light);
+  border-inline-start: 3px solid var(--blood-crimson);
+  background: var(--blood-panel);
+  padding: 1rem 1.25rem;
+  border-radius: 0.5rem;
+  margin-block: 1.5rem;
+}
+
+.blood-status-card p:last-child {
+  margin-bottom: 0;
+}
