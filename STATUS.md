@@ -1,6 +1,6 @@
 ---
 version: "0.1.0"
-updated: "2026-12-26"
+updated: "2026-12-28"
 toolchain: "0.0.26"
 ---
 
@@ -103,3 +103,4 @@ root cause is fixed and the proof re-runs.
   UndoStack invariant coverage (undo/redo round-trip + canonical tombstone cleanup, RGA and
   Fugue, 128 seeded trials + stale-tombstone negative control); OrSet/Fugue merge and insert
   optimizations measured in `bench/ledger.jsonl` and `bench/slo.toml`.
+- 2026-12-28 — toolchain 0.0.26: `blood rewrite` changed only `workspace.blood`; hand-fixes: `fibrine.sync` now depends on `fibrine.text` and `fibrine.verify` on `fibrine.undo` (undeclared deps are an error in 0.0.26), coag bumped to v0.1.1 (`blood pkg update`). Gates after: `blood check` ok, `blood lint` 0 findings, `blood test` 198 passed, `blood test --seeds 0:20` 37 passed (740 cases), `blood run fibrine.fuzz.main` 6×2048 execs failures=0, `blood run demo30.main` converged. CI: halyard job on the prebuilt installer (verified locally: `halyard plan --format json` exit 0). Bench head-to-head written up as blocked (host load 47+).
