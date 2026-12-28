@@ -1,6 +1,6 @@
 # RESUME — fibrine
 
-Head: `1f09406` on `main` (tag `v0.1.0` points at it; GitHub release created 2026-12-28).
+Head: `248559c` on `main`; tag `v0.1.0` = `1f09406` (GitHub release created 2026-12-28).
 Toolchain Blood 0.0.25 (`workspace.blood`). Gates last run green at this tree: `blood check`,
 `blood lint` (0 findings), `blood test` (198 passed).
 
