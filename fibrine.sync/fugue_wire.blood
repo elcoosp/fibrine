@@ -1,98 +1,217 @@
-/// fibrine.sync — wire encoding of Fugue operations.
+/// fibrine.sync — compact v2 payload codec for text operations (Fugue and RGA).
 ///
-/// One operation, little-endian:
+/// A payload never repeats the record's own `OpId`: the log record already carries it. Every
+/// `OpId` inside a payload is encoded relative to that record id as
 ///
 /// ```
-/// Insert: 0x00 | id (agent u32, time u64, seq u64)
-///              | left flag u8 (0/1) [left id if 1]
-///              | right flag u8 (0/1) [right id if 1]
-///              | ch u32
-/// Delete: 0x01 | target (agent u32, time u64, seq u64)
+/// agent (uleb u32) | time ZigZag delta (uleb) | seq ZigZag delta (uleb)
 /// ```
 ///
-/// Decoding is fully bounds-checked: every read checks the remaining length before touching the
-/// buffer, unknown tags fail with `InvalidTag`, and trailing bytes fail with `TrailingBytes`.
+/// where the deltas are `id.time - record.time` and `id.seq - record.seq`. One operation,
+/// little-endian:
+///
+/// ```
+/// Fugue Insert: 0x00 | left flag u8 (0/1) [left id if 1]
+///                    | right flag u8 (0/1) [right id if 1]
+///                    | ch uleb (Unicode scalar value)
+/// Fugue Delete: 0x01 | target id
+/// RGA Insert:   0x00 | origin flag u8 (0/1) [origin id if 1]
+///                    | ch uleb (Unicode scalar value)
+/// RGA Delete:   0x01 | target id
+/// ```
+///
+/// Varints are canonical (shortest form). Decoding is fully bounds-checked: every read checks the
+/// remaining length before touching the buffer, non-minimal varints and overflowing integers fail
+/// with `Overlong`, unknown tags fail with `InvalidTag`, and trailing bytes fail with
+/// `TrailingBytes`. The record id the payload belongs to is the decoder's context.
 namespace fibrine.sync
 
-priv fn fw_u32(b: [u8], at: u64) -> u32 fails { WireError } {
-    if at > b.len() || b.len() - at < 4u64 { fail WireError.Truncated }
-    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+/// Append one unsigned LEB128 varint in its shortest form.
+priv fn pw_put_uleb(mut out: std.bytes.Bytes, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push_byte((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push_byte(v.to_u8())
 }
 
-priv fn fw_u64(b: [u8], at: u64) -> u64 fails { WireError } {
-    let lo: u64 = fw_u32(b, at)?.to_u64()
-    let hi: u64 = fw_u32(b, at + 4u64)?.to_u64()
-    lo | (hi << 32u64)
+/// Read one canonical unsigned LEB128 varint at `at`, returning `(value, next_offset)`. Rejects a
+/// truncated read, an overlong encoding and an overflow past 64 bits.
+priv fn pw_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { WireError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail WireError.Overlong }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail WireError.Overlong }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail WireError.Overlong }
+    }
+    fail WireError.Truncated
 }
 
-priv fn fw_push_opid(mut out: std.bytes.Bytes, id: fibrine.core.OpId) {
-    out.push_u32_le(id.agent)
-    out.push_u64_le(id.time)
-    out.push_u64_le(id.seq)
+/// ZigZag-map the two's-complement bit pattern of an id delta onto an unsigned varint value.
+@overflow(wrap)
+priv fn pw_zigzag(delta: u64) -> u64 {
+    let sign: u64 = delta >> 63u64
+    (delta << 1u64) ^ (0u64 - sign)
 }
 
-priv fn fw_read_opid(b: [u8], at: u64) -> fibrine.core.OpId fails { WireError } {
-    let agent: u32 = fw_u32(b, at)?
-    let time: u64 = fw_u64(b, at + 4u64)?
-    let seq: u64 = fw_u64(b, at + 12u64)?
-    fibrine.core.OpId.new(agent, time, seq)
+/// Invert `pw_zigzag` and add the signed delta back onto `base` (wrapping, so every u64 delta
+/// round-trips exactly).
+@overflow(wrap)
+priv fn pw_unzigzag(base: u64, z: u64) -> u64 {
+    let sign: u64 = z & 1u64
+    let delta: u64 = (z >> 1u64) ^ (0u64 - sign)
+    base + delta
 }
 
-priv fn fw_flag(b: [u8], at: u64) -> bool fails { WireError } {
+@overflow(wrap)
+priv fn pw_id_delta(from: u64, to: u64) -> u64 {
+    to - from
+}
+
+/// Append an `OpId` relative to `base`: agent absolute, time and seq as ZigZag deltas.
+priv fn pw_put_id(mut out: std.bytes.Bytes, base: fibrine.core.OpId, id: fibrine.core.OpId) {
+    pw_put_uleb(mut out, id.agent.to_u64())
+    pw_put_uleb(mut out, pw_zigzag(pw_id_delta(base.time, id.time)))
+    pw_put_uleb(mut out, pw_zigzag(pw_id_delta(base.seq, id.seq)))
+}
+
+/// Read an `OpId` relative to `base` at `at`, returning `(id, next_offset)`.
+priv fn pw_take_id(b: [u8], at: u64, base: fibrine.core.OpId) -> (fibrine.core.OpId, u64) fails { WireError } {
+    let (agent, at1) = pw_take_uleb(b, at)?
+    if agent > 0xffff_ffffu64 { fail WireError.InvalidOp }
+    let (td, at2) = pw_take_uleb(b, at1)?
+    let (sd, at3) = pw_take_uleb(b, at2)?
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(
+        agent.to_u32(),
+        pw_unzigzag(base.time, td),
+        pw_unzigzag(base.seq, sd),
+    )
+    (id, at3)
+}
+
+/// Read a 0/1 presence flag at `at`.
+priv fn pw_take_flag(b: [u8], at: u64) -> (bool, u64) fails { WireError } {
     if at >= b.len() { fail WireError.Truncated }
-    if b[at] == 0u8 { return false }
-    if b[at] == 1u8 { return true }
+    if b[at] == 0u8 { return (false, at + 1u64) }
+    if b[at] == 1u8 { return (true, at + 1u64) }
     fail WireError.InvalidTag
 }
 
-/// Wire encoding of one Fugue operation (little-endian).
-pub fn encode_fugue_op(op: fibrine.text.FugueOp) -> Vec<u8> {
+/// Read a `ch` code point varint at `at`, returning `(code point, next_offset)`.
+priv fn pw_take_ch(b: [u8], at: u64) -> (u32, u64) fails { WireError } {
+    let (v, next) = pw_take_uleb(b, at)?
+    if v > 0x10ffffu64 { fail WireError.InvalidOp }
+    (v.to_u32(), next)
+}
+
+/// Encode one Fugue operation against the id of its log record.
+pub fn encode_fugue_op(record_id: fibrine.core.OpId, op: fibrine.text.FugueOp) -> Vec<u8> {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     match op {
-        fibrine.text.FugueOp.Insert { id, left, right, ch } => {
+        fibrine.text.FugueOp.Insert { left, right, ch, .. } => {
             out.push_byte(0u8)
-            fw_push_opid(mut out, id)
             match left {
-                Option.Some(l) => { out.push_byte(1u8); fw_push_opid(mut out, l) },
+                Option.Some(l) => { out.push_byte(1u8); pw_put_id(mut out, record_id, l) },
                 Option.None => out.push_byte(0u8),
             }
             match right {
-                Option.Some(r) => { out.push_byte(1u8); fw_push_opid(mut out, r) },
+                Option.Some(r) => { out.push_byte(1u8); pw_put_id(mut out, record_id, r) },
                 Option.None => out.push_byte(0u8),
             }
-            out.push_u32_le(ch)
+            pw_put_uleb(mut out, ch.to_u64())
         },
         fibrine.text.FugueOp.Delete { target } => {
             out.push_byte(1u8)
-            fw_push_opid(mut out, target)
+            pw_put_id(mut out, record_id, target)
         },
     }
     std.bytes.Bytes.into_vec(out)
 }
 
-/// Decode one Fugue operation, rejecting malformed frames with a typed `WireError`.
-pub fn decode_fugue_op(bytes: [u8]) -> fibrine.text.FugueOp fails { WireError } {
+/// Decode one Fugue operation whose log record id is `record_id`.
+pub fn decode_fugue_op(record_id: fibrine.core.OpId, bytes: [u8]) -> fibrine.text.FugueOp fails { WireError } {
     if bytes.len() < 1u64 { fail WireError.Truncated }
     let tag: u8 = bytes[0]
     if tag == 0u8 {
-        let id: fibrine.core.OpId = fw_read_opid(bytes, 1u64)?
-        let has_left: bool = fw_flag(bytes, 21u64)?
-        let left: Option<fibrine.core.OpId> = if has_left { Option.Some(fw_read_opid(bytes, 22u64)?) } else { Option.None }
-        let right_at: u64 = if has_left { 42u64 } else { 22u64 }
-        let has_right: bool = fw_flag(bytes, right_at)?
-        let right: Option<fibrine.core.OpId> = if has_right {
-            Option.Some(fw_read_opid(bytes, right_at + 1u64)?)
-        } else {
-            Option.None
+        let (has_left, at1) = pw_take_flag(bytes, 1u64)?
+        let left: Option<fibrine.core.OpId> = Option.None
+        let at2: u64 = at1
+        if has_left {
+            let (l, n) = pw_take_id(bytes, at1, record_id)?
+            left = Option.Some(l)
+            at2 = n
         }
-        let ch_at: u64 = if has_right { right_at + 21u64 } else { right_at + 1u64 }
-        let ch: u32 = fw_u32(bytes, ch_at)?
-        if ch_at + 4u64 != bytes.len() { fail WireError.TrailingBytes }
-        fibrine.text.FugueOp.Insert { id: id, left: left, right: right, ch: ch }
+        let (has_right, at3) = pw_take_flag(bytes, at2)?
+        let right: Option<fibrine.core.OpId> = Option.None
+        let at4: u64 = at3
+        if has_right {
+            let (r, n) = pw_take_id(bytes, at3, record_id)?
+            right = Option.Some(r)
+            at4 = n
+        }
+        let (ch, at5) = pw_take_ch(bytes, at4)?
+        if at5 != bytes.len() { fail WireError.TrailingBytes }
+        fibrine.text.FugueOp.Insert { id: record_id, left: left, right: right, ch: ch }
     } else if tag == 1u8 {
-        let target: fibrine.core.OpId = fw_read_opid(bytes, 1u64)?
-        if 21u64 != bytes.len() { fail WireError.TrailingBytes }
+        let (target, at1) = pw_take_id(bytes, 1u64, record_id)?
+        if at1 != bytes.len() { fail WireError.TrailingBytes }
         fibrine.text.FugueOp.Delete { target: target }
+    } else {
+        fail WireError.InvalidTag
+    }
+}
+
+/// Encode one RGA text operation against the id of its log record.
+pub fn encode_text_op(record_id: fibrine.core.OpId, op: fibrine.text.TextOp) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    match op {
+        fibrine.text.TextOp.Insert { origin, ch, .. } => {
+            out.push_byte(0u8)
+            match origin {
+                Option.Some(o) => { out.push_byte(1u8); pw_put_id(mut out, record_id, o) },
+                Option.None => out.push_byte(0u8),
+            }
+            pw_put_uleb(mut out, ch.to_u64())
+        },
+        fibrine.text.TextOp.Delete { target } => {
+            out.push_byte(1u8)
+            pw_put_id(mut out, record_id, target)
+        },
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+/// Decode one RGA text operation whose log record id is `record_id`.
+pub fn decode_text_op(record_id: fibrine.core.OpId, bytes: [u8]) -> fibrine.text.TextOp fails { WireError } {
+    if bytes.len() < 1u64 { fail WireError.Truncated }
+    let tag: u8 = bytes[0]
+    if tag == 0u8 {
+        let (has_origin, at1) = pw_take_flag(bytes, 1u64)?
+        let origin: Option<fibrine.core.OpId> = Option.None
+        let at2: u64 = at1
+        if has_origin {
+            let (o, n) = pw_take_id(bytes, at1, record_id)?
+            origin = Option.Some(o)
+            at2 = n
+        }
+        let (ch, at3) = pw_take_ch(bytes, at2)?
+        if at3 != bytes.len() { fail WireError.TrailingBytes }
+        fibrine.text.TextOp.Insert { id: record_id, origin: origin, ch: ch }
+    } else if tag == 1u8 {
+        let (target, at1) = pw_take_id(bytes, 1u64, record_id)?
+        if at1 != bytes.len() { fail WireError.TrailingBytes }
+        fibrine.text.TextOp.Delete { target: target }
     } else {
         fail WireError.InvalidTag
     }
@@ -106,24 +225,59 @@ priv fn fw_op_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
     }
 }
 
-/// Append a batch of ops to a log.
-pub fn log_ops(mut log: OpLog, ops: Vec<fibrine.text.FugueOp>) {
-    for op in ops {
-        OpLog.append(mut log, fw_op_id(op), encode_fugue_op(op))
+/// The id of an RGA text operation.
+priv fn tw_op_id(op: fibrine.text.TextOp) -> fibrine.core.OpId {
+    match op {
+        fibrine.text.TextOp.Insert { id, .. } => id,
+        fibrine.text.TextOp.Delete { target } => target,
     }
 }
 
-/// Apply every decodable operation of a log to a replica, in log order.
+/// Append a batch of Fugue ops to a log.
+pub fn log_ops(mut log: OpLog, ops: Vec<fibrine.text.FugueOp>) {
+    for op in ops {
+        let id: fibrine.core.OpId = fw_op_id(op)
+        OpLog.append(mut log, id, encode_fugue_op(id, op))
+    }
+}
+
+/// Append a batch of RGA text ops to a log.
+pub fn log_text_ops(mut log: OpLog, ops: Vec<fibrine.text.TextOp>) {
+    for op in ops {
+        let id: fibrine.core.OpId = tw_op_id(op)
+        OpLog.append(mut log, id, encode_text_op(id, op))
+    }
+}
+
+/// Apply every decodable Fugue operation of a log to a replica, in log order.
 pub fn replay(mut r: fibrine.text.FugueReplica, log: OpLog) {
     for rec in log.ops {
-        let op: Option<fibrine.text.FugueOp> = try { Option.Some(decode_fugue_op(rec.payload)?) } catch {
+        let op: Option<fibrine.text.FugueOp> = try { Option.Some(decode_fugue_op(rec.id, rec.payload)?) } catch {
             WireError.Truncated => Option.None,
             WireError.TrailingBytes => Option.None,
             WireError.InvalidTag => Option.None,
             WireError.InvalidOp => Option.None,
+            WireError.Overlong => Option.None,
         }
         match op {
             Option.Some(o) => fibrine.text.FugueReplica.apply_op(mut r, o),
+            Option.None => (),
+        }
+    }
+}
+
+/// Apply every decodable RGA text operation of a log to a replica, in log order.
+pub fn replay_text(mut r: fibrine.text.TextReplica, log: OpLog) {
+    for rec in log.ops {
+        let op: Option<fibrine.text.TextOp> = try { Option.Some(decode_text_op(rec.id, rec.payload)?) } catch {
+            WireError.Truncated => Option.None,
+            WireError.TrailingBytes => Option.None,
+            WireError.InvalidTag => Option.None,
+            WireError.InvalidOp => Option.None,
+            WireError.Overlong => Option.None,
+        }
+        match op {
+            Option.Some(o) => fibrine.text.TextReplica.apply_op(mut r, o),
             Option.None => (),
         }
     }

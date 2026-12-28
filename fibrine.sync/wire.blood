@@ -29,6 +29,8 @@ pub enum WireError {
     InvalidTag
     @thrombin.Error(error: "wire frame carries an operation that violates the log invariants", code: "FIBW-004", help: "drop the frame and resend the operation from its log")
     InvalidOp
+    @thrombin.Error(error: "wire varint is overlong or overflows 64 bits", code: "FIBW-005", help: "re-encode the payload with fibrine.sync; every varint must use its shortest form")
+    Overlong
 }
 
 priv const WIRE_HEADER_LEN: u64 = 13u64

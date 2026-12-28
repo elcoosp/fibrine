@@ -64,6 +64,7 @@ priv fn tr_drain(fd: std.os.Fd) -> Vec<SyncMessage> needs { std.sys.Net } fails 
                 WireError.TrailingBytes => Option.None,
                 WireError.InvalidTag => Option.None,
                 WireError.InvalidOp => Option.None,
+                WireError.Overlong => Option.None,
             }
             match decoded {
                 Option.Some(m) => out.push(m),

@@ -197,10 +197,14 @@ in a copy of `fibrine.core`, `fibrine.sync`, `fibrine.store`):
 | 1000 ops × 4 B payloads | 7 011 B | 375 B | 24 009 B |
 
 The v2 framing is 6 bytes of header + 3 bytes per operation in a single-agent log, against 24 bytes
-per operation in v1: −30% on the 46-byte RGA log and −23% on the 67-byte Fugue log. What is left is
-mostly payload: each payload repeats the 20-byte `OpId` twice (its own and its origin), which is the
-next lever (payload compaction and a state snapshot codec — see [`benchmarks.md`](benchmarks.md) and
-the design notes in STATUS.md).
+per operation in v1: −30% on the 46-byte RGA log and −23% on the 67-byte Fugue log. What was left
+was mostly payload: each payload repeated the 20-byte `OpId` twice (its own and its origin).
+
+With the v2 text payload codec (record id as context, relative ids, uleb code point) the same
+1000-op logs encode to 9 011 B for the RGA insert shape and 13 011 B for the Fugue insert shape;
+the 200-op `demo30` log is unchanged at 1 701 B because its payloads are raw bytes, not text ops.
+A state snapshot codec is the next lever (see [`benchmarks.md`](benchmarks.md) and the design notes
+in STATUS.md).
 
 The store test (`compress_tests.blood`) asserts only a >4× ratio on a repetitive 64-op shape.
 
