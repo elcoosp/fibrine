@@ -238,6 +238,8 @@ Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 | [`docs/coag.md`](docs/coag.md) | coag targets, gate campaigns, coverage ratchet |
 | [`docs/clot.md`](docs/clot.md) | SQLite op-log persistence through clot |
 | [`docs/errors.md`](docs/errors.md) | error codes, help lines and rendering with thrombin |
+| [`docs/threat-model.md`](docs/threat-model.md) | adversaries, controls, residual risk |
+| [`CHANGELOG.md`](CHANGELOG.md) | releases and notable changes |
 | [`docs/performance.md`](docs/performance.md) | bench ledger, throughput and SLO ceilings |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | the five commands, the rules, how to add a CRDT |
 | [`SECURITY.md`](SECURITY.md) | private reporting, supported line, trust boundary |
