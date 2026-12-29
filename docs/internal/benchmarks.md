@@ -39,6 +39,29 @@ All five implementations converged their two replicas to the same final length i
   quiet host is still on the list; the numbers above move together with load, the ordering did not
   across the runs we did (loaded 03:00 slot and this one agree).
 
+## State size (measured; not load-dependent)
+
+1000 single-character inserts at random positions into one replica, encoded with the current
+codecs (Blood 0.0.26), against the other libraries' own snapshot formats on the same schedule:
+
+| | bytes | what it is |
+|---|---:|---|
+| fibrine RGA `encode_snapshot` (`FIBS`) | 5 911 | state snapshot |
+| fibrine Fugue `encode_snapshot` (`FIBS`) | 6 916 | state snapshot |
+| fibrine RGA `encode_log` (`FIBL` v2 + compact payloads) | 10 491 | full replayable op log |
+| fibrine Fugue `encode_log` | 15 994 | full replayable op log |
+| Yjs `encodeStateAsUpdate` | 15 610 | state snapshot + delete set |
+| Loro `export({ mode: "snapshot" })` | 8 297 | state snapshot |
+| Automerge `Automerge.save` | 4 899 | compressed document |
+
+Before the v2 codecs the same 1000 inserts cost fibrine **69 789 B** (RGA) and **90 509 B**
+(Fugue) — so the state snapshot is 12-13× smaller than the op log was, and the op log itself is
+6.6× (RGA) / 5.7× (Fugue) smaller. Sequential appends are smaller still (snapshot 4 142 /
+5 142 B, log 9 008 / 10 008 B).
+
+The fibrine rows are reproducible with `blood run --release fibrine.obs.sizes.main` (1000 inserts
+of `"x"` at positions from mulberry32(20261228)).
+
 ## Reproduce (when the host is quiet)
 
 ```sh

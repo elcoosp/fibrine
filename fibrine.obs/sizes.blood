@@ -1,0 +1,159 @@
+/// fibrine.obs — reproducible encoding-size report for the published numbers.
+namespace fibrine.obs.sizes
+
+/// The size metrics reported by `blood run fibrine.obs.sizes.main`.
+@derive(Eq, Show)
+pub struct SizeReport {
+    pub rga_log: u64
+    pub rga_log_compressed: u64
+    pub rga_snapshot: u64
+    pub rga_append_log: u64
+    pub rga_append_snapshot: u64
+    pub fugue_log: u64
+    pub fugue_log_compressed: u64
+    pub fugue_snapshot: u64
+    pub fugue_append_log: u64
+    pub fugue_append_snapshot: u64
+    pub sync_message_200: u64
+}
+
+/// Deterministic mulberry32 step: returns `(next_state, u32 output)`.
+@overflow(wrap)
+priv fn sizes_mulberry(state: u32) -> (u32, u32) {
+    let a: u32 = state + 0x6d2b79f5u32
+    let t: u32 = a
+    let t1: u32 = t ^ (t >> 15u32)
+    let t2: u32 = t1 * (t | 1u32)
+    let t3: u32 = t2 ^ (t2 + (t2 ^ (t2 >> 7u32)) * (t2 | 61u32))
+    (a, t3 ^ (t3 >> 14u32))
+}
+
+/// Draw an integer in `0..bound` from the current mulberry32 state.
+priv fn sizes_below(state: u32, bound: u64) -> (u32, u64) {
+    let (next, bits) = sizes_mulberry(state)
+    (next, (bits.to_u64() * bound) >> 32u64)
+}
+
+/// The random-position workload: 1000 single-character inserts of `"x"` at positions drawn from
+/// mulberry32(20261228) over the growing visible length.
+priv fn sizes_random_rga() -> (u64, u64, u64, u64) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let first200: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let st: u32 = 20261228u32
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        let p: (u32, u64) = sizes_below(st, fibrine.text.TextReplica.len(r) + 1u64)
+        st = p.0
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, p.1, "x")
+        fibrine.sync.log_text_ops(mut log, ops)
+        if i < 199u64 { fibrine.sync.log_text_ops(mut first200, ops) }
+        i += 1u64
+    }
+    let raw: Vec<u8> = fibrine.store.encode_log(log)
+    let comp: Vec<u8> = fibrine.store.encode_log_compressed(log)
+    let snap: Vec<u8> = fibrine.store.encode_rga_snapshot(r.rga)
+    let msg: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
+        from_state: fibrine.sync.OpLog.state_vector(first200),
+        ops: first200.ops.clone(),
+    }
+    (raw.len(), comp.len(), snap.len(), fibrine.sync.encode_sync_message(msg).len())
+}
+
+/// The sequential-append workload: 1000 single-character appends of `"x"` at the visible end.
+priv fn sizes_append_rga() -> (u64, u64) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    while fibrine.text.TextReplica.len(r) < 1000u64 {
+        let at: u64 = fibrine.text.TextReplica.len(r)
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, at, "x")
+        fibrine.sync.log_text_ops(mut log, ops)
+    }
+    (fibrine.store.encode_log(log).len(), fibrine.store.encode_rga_snapshot(r.rga).len())
+}
+
+/// The random-position workload for Fugue.
+priv fn sizes_random_fugue() -> (u64, u64, u64) {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let st: u32 = 20261228u32
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        let p: (u32, u64) = sizes_below(st, fibrine.text.FugueReplica.len(r) + 1u64)
+        st = p.0
+        let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, p.1, "x")
+        fibrine.sync.log_ops(mut log, ops)
+        i += 1u64
+    }
+    let raw: Vec<u8> = fibrine.store.encode_log(log)
+    let comp: Vec<u8> = fibrine.store.encode_log_compressed(log)
+    let snap: Vec<u8> = fibrine.store.encode_fugue_snapshot(r.fugue)
+    (raw.len(), comp.len(), snap.len())
+}
+
+/// The sequential-append workload for Fugue.
+priv fn sizes_append_fugue() -> (u64, u64) {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    while fibrine.text.FugueReplica.len(r) < 1000u64 {
+        let at: u64 = fibrine.text.FugueReplica.len(r)
+        let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, "x")
+        fibrine.sync.log_ops(mut log, ops)
+    }
+    (fibrine.store.encode_log(log).len(), fibrine.store.encode_fugue_snapshot(r.fugue).len())
+}
+
+/// Measure every metric in the size report.
+pub fn sizes_report() -> SizeReport {
+    let (rga_log, rga_comp, rga_snap, sync200) = sizes_random_rga()
+    let (rga_app_log, rga_app_snap) = sizes_append_rga()
+    let (fugue_log, fugue_comp, fugue_snap) = sizes_random_fugue()
+    let (fugue_app_log, fugue_app_snap) = sizes_append_fugue()
+    SizeReport {
+        rga_log: rga_log,
+        rga_log_compressed: rga_comp,
+        rga_snapshot: rga_snap,
+        rga_append_log: rga_app_log,
+        rga_append_snapshot: rga_app_snap,
+        fugue_log: fugue_log,
+        fugue_log_compressed: fugue_comp,
+        fugue_snapshot: fugue_snap,
+        fugue_append_log: fugue_app_log,
+        fugue_append_snapshot: fugue_app_snap,
+        sync_message_200: sync200,
+    }
+}
+
+/// Format the report as one `key=value` line per metric.
+pub fn sizes_lines(r: SizeReport) -> str {
+    "rga encode_log=${r.rga_log}\nrga encode_log_compressed=${r.rga_log_compressed}\nrga encode_rga_snapshot=${r.rga_snapshot}\nrga append_encode_log=${r.rga_append_log}\nrga append_encode_rga_snapshot=${r.rga_append_snapshot}\nfugue encode_log=${r.fugue_log}\nfugue encode_log_compressed=${r.fugue_log_compressed}\nfugue encode_fugue_snapshot=${r.fugue_snapshot}\nfugue append_encode_log=${r.fugue_append_log}\nfugue append_encode_fugue_snapshot=${r.fugue_append_snapshot}\nsync_message_200=${r.sync_message_200}\n"
+}
+
+/// Print the reproducible size report: 1000 single-character inserts at random positions
+/// (mulberry32(20261228)) and sequential appends, for RGA and Fugue, plus a 200-op FIBW v2
+/// sync message.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let text: str = sizes_lines(sizes_report())
+    try {
+        std.sys.Stdio.write_out(text)?
+    } catch { std.sys.IoError { .. } => return 1u8 }
+    0u8
+}
+
+test "sizes: metrics are deterministic and satisfy codec relationships" {
+    let r: SizeReport = sizes_report()
+    assert r.rga_log > 0u64 && r.fugue_log > 0u64
+    assert r.rga_snapshot < r.rga_log
+    assert r.fugue_snapshot < r.fugue_log
+    assert r.rga_log_compressed < r.rga_log
+    assert r.fugue_log_compressed < r.fugue_log
+    assert r.rga_append_log < r.rga_log
+    assert r.rga_append_snapshot < r.rga_snapshot
+    assert r.fugue_append_log < r.fugue_log
+    assert r.fugue_append_snapshot < r.fugue_snapshot
+    assert r.sync_message_200 > 0u64 && r.sync_message_200 < r.rga_log
+    let lines: str = sizes_lines(r)
+    assert lines.contains("rga encode_log=")
+    assert lines.contains("fugue encode_fugue_snapshot=")
+    assert lines.contains("sync_message_200=")
+}
