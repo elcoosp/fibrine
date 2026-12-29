@@ -199,7 +199,7 @@ positions into one replica, measured inside `fibrine.store` with a temporary pro
 Sequential single-character appends are smaller still (RGA log 9 011 B, snapshot 4 142 B; Fugue log
 13 011 B, snapshot 5 142 B). For reference, the same 1000-edit workload costs Yjs 15 610 B, Loro
 8 297 B and Automerge 4 899 B as state snapshots (all measured on a shared host — see
-[`benchmarks.md`](benchmarks.md)).
+[`internal/benchmarks.md`](internal/benchmarks.md)).
 
 The store test (`compress_tests.blood`) asserts only a >4× ratio on a repetitive 64-op shape.
 

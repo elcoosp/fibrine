@@ -41,7 +41,7 @@ root cause is fixed and the proof re-runs.
 | G6 kv persistence | W6 | green | `fibrine.persist` (`caps: [.Fs]`): `save_log` / `load_log` over `pkg/kv`, 9 tests + seeded fuzz |
 | G7 linearizable sync | W7 | green | `fibrine.verify`: linearizability proofs `Proof.Proved` for the sync protocol |
 | G7 differential vs naive oracles (store codec, sync missing_ops, Rga/OrSet/Fugue merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests (128 trials each; OrSet union/tombstone-filter oracle, Fugue incremental tree-rule oracle) |
-| G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
+| G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/internal/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
 | G7 mutation gate (broken model caught) | W7 | green | `fibrine.verify`: `mutation gate: a non-commutative merge is caught` |
 | G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 492 307 ops/s release (13 050 debug); Fugue 1000-char append 41.7 ms / prepend 39.3 ms / 1020 random edits 75.8 ms (147× / 12.2× / 6.7× vs before) |
 | G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 39 330 875 ns ≤ 2 s, random 75 786 250 ns ≤ 500 ms |

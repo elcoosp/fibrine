@@ -105,7 +105,7 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 - **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
 - **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as varint delta columns with an interned agent table and a BLAKE3 content address, ships a Snappy frame codec, and has a separate state snapshot codec (`FIBS`): a 1000-char document is 5.9 KB (RGA) / 6.9 KB (Fugue) as a snapshot and 10.6 KB / 16.0 KB as a replayable op log, against 69.8 KB / 90.5 KB before. `fibrine.persist` round-trips that log through `pkg/kv`.
-- **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/differential.md)).
+- **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/internal/differential.md)).
 - **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.26).
 
 ## How it works
@@ -211,12 +211,12 @@ executions each as a local gate; [`docs/coag.md`](docs/coag.md) covers the targe
 Yjs, Automerge and Loro are general-purpose CRDTs in JavaScript or Rust with years of production
 use; if you are not writing Blood, use one of them. fibrine differs on one thing: its merge laws
 are proved in-language rather than established only by tests. On the 600 seeded schedules of
-[`docs/differential.md`](docs/differential.md) — sequential edits, concurrent regions, concurrent
+[`docs/differential.md`](docs/internal/differential.md) — sequential edits, concurrent regions, concurrent
 deletes — all five implementations produce the same final text for every schedule (Yjs 600/600,
 Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 
 A throughput comparison against the same three libraries is set up in
-[`docs/benchmarks.md`](docs/benchmarks.md) and is deliberately **not claimed yet**: the shared
+[`docs/benchmarks.md`](docs/internal/benchmarks.md) and is deliberately **not claimed yet**: the shared
 Mac mini never went below load 47 while it ran, so the numbers wait for a quiet host.
 
 ## Status
@@ -238,7 +238,7 @@ Mac mini never went below load 47 while it ran, so the numbers wait for a quiet 
 | [`STATUS.md`](STATUS.md) | gate ratchet: what is green and the defects the proofs caught |
 | [`CLAIMS.md`](CLAIMS.md) | every claim and where it is checked |
 | [`ROADMAP.md`](ROADMAP.md) | waves W0–W8 and their gates |
-| [`docs/differential.md`](docs/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
+| [`docs/differential.md`](docs/internal/differential.md) | 600 seeded schedules vs Yjs, Automerge and Loro |
 | [`docs/fuzzing.md`](docs/fuzzing.md) | the 114 000-case seeded campaign (Blood 0.0.23), 0 failures |
 | [`docs/coag.md`](docs/coag.md) | coag targets, gate campaigns, coverage ratchet |
 | [`docs/clot.md`](docs/clot.md) | SQLite op-log persistence through clot |
@@ -246,6 +246,6 @@ Mac mini never went below load 47 while it ran, so the numbers wait for a quiet 
 | [`docs/threat-model.md`](docs/threat-model.md) | adversaries, controls, residual risk |
 | [`CHANGELOG.md`](CHANGELOG.md) | releases and notable changes |
 | [`docs/performance.md`](docs/performance.md) | bench ledger, throughput and SLO ceilings |
-| [`docs/benchmarks.md`](docs/benchmarks.md) | head-to-head vs Yjs/Automerge/Loro (status: blocked on a quiet host) |
+| [`docs/benchmarks.md`](docs/internal/benchmarks.md) | head-to-head vs Yjs/Automerge/Loro (status: blocked on a quiet host) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | the five commands, the rules, how to add a CRDT |
 | [`SECURITY.md`](SECURITY.md) | private reporting, supported line, trust boundary |

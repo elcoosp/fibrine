@@ -1,3 +1,5 @@
+> Internal document: competitor comparison. Kept out of the published docs site.
+
 # Head-to-head benchmark: fibrine vs Yjs, Automerge, Loro
 
 **Status: blocked — no timing numbers are claimed yet.** The measurement exists and runs, but the

@@ -1,3 +1,5 @@
+> Internal document: competitor comparison. Kept out of the published docs site.
+
 # Differential run: fibrine text against Yjs, Automerge and Loro
 
 Date: 2026-12-26. This run compares `fibrine.text` (`TextReplica` / RGA and `FugueReplica` / Fugue)
