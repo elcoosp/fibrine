@@ -1,0 +1,116 @@
+/// fibrine.store — persisted document container: a state snapshot plus its suffix op log.
+///
+/// Layout (one contiguous buffer, unsigned LEB128 varints):
+///
+/// ```
+/// "FIBD" | version u8 (1) | snapshot_length uleb | snapshot bytes (FIBS) | suffix log (FIBL)
+/// ```
+///
+/// `snapshot_length == 0` means "no snapshot" and the suffix log carries the whole document; a
+/// non-empty snapshot is a canonical FIBS frame (`snapshot.blood`) and the suffix is a canonical
+/// FIBL frame (`store.blood`). Decoding validates both inner frames and requires their canonical
+/// re-encoding, so `encode_document(decode_document(x))` reproduces `x` byte-for-byte.
+namespace fibrine.store
+
+/// A persisted document: its canonical snapshot bytes (empty for none) and the suffix op log.
+@derive(Eq, Hash, Show)
+pub struct Document {
+    pub snapshot: Vec<u8>
+    pub log: fibrine.sync.OpLog
+}
+
+priv fn ct_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+priv fn ct_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { StoreError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail StoreError.Corrupt }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail StoreError.Corrupt }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail StoreError.Corrupt }
+    }
+    fail StoreError.Truncated
+}
+
+/// Encode a snapshot plus its suffix log into one canonical `FIBD` container.
+pub fn encode_document(snapshot: Vec<u8>, log: fibrine.sync.OpLog) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x44u8)
+    out.push(1u8)
+    ct_put_uleb(mut out, snapshot.len())
+    for b in snapshot { out.push(b) }
+    let suffix: Vec<u8> = encode_log(log)
+    for b in suffix { out.push(b) }
+    out
+}
+
+/// Decode a `FIBD` container, validating the snapshot and the suffix log.
+pub fn decode_document(bytes: [u8]) -> Document fails { StoreError } {
+    if bytes.len() < 5u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x44u8 {
+        fail StoreError.BadMagic
+    }
+    if bytes[4] != 1u8 { fail StoreError.BadVersion(bytes[4]) }
+    let (snap_len, at) = ct_take_uleb(bytes, 5u64)?
+    if snap_len > bytes.len() - at { fail StoreError.Truncated }
+    if snap_len > 1_000_000_000u64 { fail StoreError.Corrupt }
+    let snapshot: Vec<u8> = []
+    for i in 0..snap_len { snapshot.push(bytes[at + i]) }
+    let snap_at: u64 = at + snap_len
+    if snap_len > 0u64 {
+        let decoded: Snapshot = decode_snapshot(snapshot)?
+        if encode_snapshot(decoded) != snapshot { fail StoreError.Corrupt }
+    }
+    let suffix: Vec<u8> = []
+    for i in snap_at..bytes.len() { suffix.push(bytes[i]) }
+    let log: fibrine.sync.OpLog = decode_log(suffix)?
+    if encode_log(log) != suffix { fail StoreError.Corrupt }
+    Document { snapshot: snapshot, log: log }
+}
+
+/// Rebuild a full RGA document: decode its snapshot (or start empty) and replay the suffix log.
+pub fn rebuild_rga(doc: Document) -> fibrine.text.Rga fails { StoreError, fibrine.sync.WireError } {
+    let r: fibrine.text.Rga = if doc.snapshot.len() == 0u64 {
+        fibrine.text.Rga.new()
+    } else {
+        decode_rga_snapshot(doc.snapshot)?
+    }
+    for rec in doc.log.ops {
+        let op: fibrine.text.TextOp = fibrine.sync.decode_text_op(rec.id, rec.payload)?
+        fibrine.text.Rga.apply(mut r, op)
+    }
+    r
+}
+
+/// Rebuild a full Fugue document: decode its snapshot (or start empty) and replay the suffix log.
+pub fn rebuild_fugue(doc: Document) -> fibrine.text.Fugue fails { StoreError, fibrine.sync.WireError } {
+    let f: fibrine.text.Fugue = if doc.snapshot.len() == 0u64 {
+        fibrine.text.Fugue.new()
+    } else {
+        decode_fugue_snapshot(doc.snapshot)?
+    }
+    for rec in doc.log.ops {
+        let op: fibrine.text.FugueOp = fibrine.sync.decode_fugue_op(rec.id, rec.payload)?
+        fibrine.text.Fugue.apply(mut f, op)
+    }
+    f
+}

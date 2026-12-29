@@ -145,3 +145,142 @@ test "persist: corrupt payload with a valid header is rejected as truncated" {
         assert pz_status("/persist-corrupt-body", "oplog") == "truncated"
     }
 }
+
+@overflow(wrap)
+priv fn pz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// A seeded random document: a snapshot after the first insert, then a random suffix op log.
+priv fn pz_doc(seed: u64) -> (fibrine.store.Document, fibrine.text.Rga) {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let first: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "seed-${seed}")
+    let snap: Vec<u8> = fibrine.store.encode_rga_snapshot(a.rga)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let state: Vec<u64> = [pz_next(seed + 11u64)]
+    for _step in 0..4u64 {
+        state[0] = pz_next(state[0])
+        let ops: Vec<fibrine.text.TextOp> = if state[0] % 2u64 == 0u64 {
+            fibrine.text.TextReplica.insert(mut a, state[0] % (fibrine.text.TextReplica.len(a) + 1u64), "x")
+        } else {
+            fibrine.text.TextReplica.delete(mut a, 0u64, 1u64)
+        }
+        fibrine.sync.log_text_ops(mut log, ops)
+    }
+    let full: fibrine.text.TextReplica = fibrine.text.TextReplica.new(9u32)
+    fibrine.text.TextReplica.apply(mut full, first)
+    for rec in log.ops {
+        let op: Option<fibrine.text.TextOp> = try { Option.Some(fibrine.sync.decode_text_op(rec.id, rec.payload)?) } catch {
+            fibrine.sync.WireError.Truncated => Option.None,
+            fibrine.sync.WireError.TrailingBytes => Option.None,
+            fibrine.sync.WireError.InvalidTag => Option.None,
+            fibrine.sync.WireError.InvalidOp => Option.None,
+            fibrine.sync.WireError.Overlong => Option.None,
+        }
+        match op {
+            Option.Some { value } => fibrine.text.TextReplica.apply_op(mut full, value),
+            Option.None => (),
+        }
+    }
+    (fibrine.store.Document { snapshot: snap, log: log }, full.rga.clone())
+}
+
+priv fn pz_doc_status(dir: str, key: str) -> str needs { std.sys.Fs } {
+    try {
+        let _d: Option<fibrine.store.Document> = load_document(dir, key)?
+        "ok"
+    } catch {
+        fibrine.store.StoreError.BadMagic => "bad-magic",
+        fibrine.store.StoreError.BadVersion(_) => "bad-version",
+        fibrine.store.StoreError.Truncated => "truncated",
+        fibrine.store.StoreError.TrailingBytes => "trailing",
+        fibrine.store.StoreError.Corrupt => "corrupt",
+        kv.Error.Corrupt => "kv-corrupt",
+        kv.Error.Io => "kv-io",
+        kv.Error.CommitUnknown => "kv-commit-unknown",
+        kv.Error.KeyOutOfOrder => "kv-key-order",
+        kv.Error.KeyTooLarge => "kv-key-large",
+        kv.Error.InvalidOption => "kv-invalid-option",
+        kv.Error.Locked => "kv-locked",
+        kv.Error.Poisoned => "kv-poisoned",
+        kv.Error.Exhausted => "kv-exhausted",
+        kv.Error.NotFound => "kv-not-found",
+        kv.Error.Usage => "kv-usage",
+    }
+}
+
+test "persist: save_document/load_document round-trips a snapshot plus suffix log" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (doc, full) = pz_doc(5u64)
+        save_document("/persist-doc-basic", "doc", doc)?
+        let back: Option<fibrine.store.Document> = load_document("/persist-doc-basic", "doc")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == doc
+        assert fibrine.store.encode_document(value.snapshot, value.log) == fibrine.store.encode_document(doc.snapshot, doc.log)
+        assert fibrine.store.rebuild_rga(value)? == full
+    }
+}
+
+test "persist: a document's stored bytes are the canonical container encoding" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (doc, _full) = pz_doc(7u64)
+        save_document("/persist-doc-raw", "doc", doc)?
+        let fetched: Option<Vec<u8>> = pz_get("/persist-doc-raw", "doc")?
+        let Option.Some { value } = fetched else { assert false; return }
+        assert value == fibrine.store.encode_document(doc.snapshot, doc.log)
+    }
+}
+
+test "persist: a missing document key loads as none" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let none: Option<fibrine.store.Document> = load_document("/persist-doc-missing", "doc")?
+        assert none is Option.None
+    }
+}
+
+test "persist: a later document save overwrites the previous one" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (a, full_a) = pz_doc(1u64)
+        let (b, full_b) = pz_doc(2u64)
+        save_document("/persist-doc-overwrite", "doc", a)?
+        save_document("/persist-doc-overwrite", "doc", b)?
+        let back: Option<fibrine.store.Document> = load_document("/persist-doc-overwrite", "doc")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == b
+        assert value != a
+        assert fibrine.store.rebuild_rga(value)? == full_b
+        assert fibrine.store.rebuild_rga(value)? != full_a
+    }
+}
+
+test "persist: corrupt stored document bytes surface a decode error" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let garbage: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+        pz_put("/persist-doc-corrupt", "doc", garbage.view_of())?
+        assert pz_doc_status("/persist-doc-corrupt", "doc") == "bad-magic"
+    }
+}
+
+test "persist: a truncated document container is rejected as truncated" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (doc, _full) = pz_doc(3u64)
+        let bytes: Vec<u8> = fibrine.store.encode_document(doc.snapshot, doc.log)
+        let cut: Vec<u8> = bytes.slice(0u64, bytes.len() - 1u64)
+        pz_put("/persist-doc-truncated", "doc", cut.view_of())?
+        assert pz_doc_status("/persist-doc-truncated", "doc") == "truncated"
+    }
+}
+
+test "persist: seeded random documents round-trip through the kv layer" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        for seed in 0..12u64 {
+            let (doc, full) = pz_doc(seed + 100u64)
+            let dir: str = "/persist-doc-seed-${seed}"
+            save_document(dir, "doc", doc)?
+            let back: Option<fibrine.store.Document> = load_document(dir, "doc")?
+            let Option.Some { value } = back else { assert false; return }
+            assert value == doc
+            assert fibrine.store.rebuild_rga(value)? == full
+        }
+    }
+}

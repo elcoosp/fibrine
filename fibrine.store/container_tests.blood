@@ -1,0 +1,176 @@
+namespace fibrine.store
+
+priv fn doc_status(bytes: [u8]) -> str {
+    try {
+        let _d: Document = decode_document(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+}
+
+priv fn doc_rga_document() -> (Vec<u8>, fibrine.sync.OpLog) {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _o1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "héllo→")
+    let snapshot: Vec<u8> = encode_rga_snapshot(a.rga)
+    let o2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 6u64, " 😀 fibrine")
+    let d1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 1u64, 2u64)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_text_ops(mut log, o2)
+    fibrine.sync.log_text_ops(mut log, d1)
+    (snapshot, log)
+}
+
+priv fn doc_fugue_document() -> (Vec<u8>, fibrine.sync.OpLog) {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let _o1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "héllo→")
+    let snapshot: Vec<u8> = encode_fugue_snapshot(a.fugue)
+    let o2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 6u64, " 😀 fibrine")
+    let d1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 1u64, 2u64)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_ops(mut log, o2)
+    fibrine.sync.log_ops(mut log, d1)
+    (snapshot, log)
+}
+
+test "container: RGA document round-trips and rebuilds the full state" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let o1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "héllo→")
+    let snapshot: Vec<u8> = encode_rga_snapshot(a.rga)
+    let o2: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 6u64, " 😀 fibrine")
+    let d1: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 1u64, 2u64)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_text_ops(mut log, o2)
+    fibrine.sync.log_text_ops(mut log, d1)
+
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+    let doc: Document = decode_document(bytes)?
+    assert doc.snapshot == snapshot
+    assert doc.log == log
+    assert encode_document(doc.snapshot, doc.log) == bytes
+
+    let full: fibrine.text.TextReplica = fibrine.text.TextReplica.new(9u32)
+    fibrine.text.TextReplica.apply(mut full, o1)
+    fibrine.text.TextReplica.apply(mut full, o2)
+    fibrine.text.TextReplica.apply(mut full, d1)
+    let rebuilt: fibrine.text.Rga = rebuild_rga(doc)?
+    assert rebuilt == full.rga
+    assert fibrine.text.Rga.text(rebuilt) == fibrine.text.Rga.text(a.rga)
+}
+
+test "container: Fugue document round-trips and rebuilds the full state" {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let o1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 0u64, "héllo→")
+    let snapshot: Vec<u8> = encode_fugue_snapshot(a.fugue)
+    let o2: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, 6u64, " 😀 fibrine")
+    let d1: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, 1u64, 2u64)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_ops(mut log, o2)
+    fibrine.sync.log_ops(mut log, d1)
+
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+    let doc: Document = decode_document(bytes)?
+    assert doc.snapshot == snapshot
+    assert doc.log == log
+    assert encode_document(doc.snapshot, doc.log) == bytes
+
+    let full: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(9u32)
+    fibrine.text.FugueReplica.apply(mut full, o1)
+    fibrine.text.FugueReplica.apply(mut full, o2)
+    fibrine.text.FugueReplica.apply(mut full, d1)
+    let rebuilt: fibrine.text.Fugue = rebuild_fugue(doc)?
+    assert rebuilt == full.fugue
+    assert fibrine.text.Fugue.text(rebuilt) == fibrine.text.Fugue.text(a.fugue)
+}
+
+test "container: canonical bytes are stable across decode and encode" {
+    let (snapshot, log) = doc_rga_document()
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+    let once: Document = decode_document(bytes)?
+    let twice: Vec<u8> = encode_document(once.snapshot, once.log)
+    assert twice == bytes
+    let back: Document = decode_document(twice)?
+    assert encode_document(back.snapshot, back.log) == bytes
+}
+
+test "container: empty snapshot and empty suffix are both legal" {
+    let empty_log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let bare: Vec<u8> = encode_document([], empty_log)
+    let bare_doc: Document = decode_document(bare)?
+    assert bare_doc.snapshot.len() == 0u64
+    assert bare_doc.log == empty_log
+    assert encode_document(bare_doc.snapshot, bare_doc.log) == bare
+    let empty_rga: fibrine.text.Rga = rebuild_rga(bare_doc)?
+    assert fibrine.text.Rga.len(empty_rga) == 0u64
+
+    // A snapshot with no suffix ops.
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _o: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "abc")
+    let snap: Vec<u8> = encode_rga_snapshot(a.rga)
+    let snap_only: Vec<u8> = encode_document(snap, fibrine.sync.OpLog.new())
+    let snap_doc: Document = decode_document(snap_only)?
+    assert snap_doc.snapshot == snap
+    assert snap_doc.log.ops.len() == 0u64
+    assert rebuild_rga(snap_doc)? == a.rga
+
+    // Suffix ops with no snapshot replay from the empty state.
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(3u32)
+    let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, 0u64, "suffix")
+    let suffix_only: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_text_ops(mut suffix_only, ops)
+    let no_snap: Vec<u8> = encode_document([], suffix_only)
+    let no_snap_doc: Document = decode_document(no_snap)?
+    assert no_snap_doc.snapshot.len() == 0u64
+    let replayed: fibrine.text.Rga = rebuild_rga(no_snap_doc)?
+    assert replayed == b.rga
+    assert fibrine.text.Rga.text(replayed) == "suffix"
+}
+
+test "container: decoding rejects every strict prefix as truncated" {
+    let (snapshot, log) = doc_rga_document()
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+    assert bytes.len() > 20u64
+    for cut in 0..bytes.len() {
+        let prefix: Vec<u8> = bytes.slice(0u64, cut)
+        assert doc_status(prefix) == "truncated"
+    }
+}
+
+test "container: decoding rejects bad magic, bad version and trailing bytes" {
+    let (snapshot, log) = doc_rga_document()
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+
+    for i in 0..4u64 {
+        let bad: Vec<u8> = bytes.clone()
+        bad[i] = bad[i] ^ 1u8
+        assert doc_status(bad) == "bad-magic"
+    }
+    let badv: Vec<u8> = bytes.clone()
+    badv[4] = 2u8
+    assert doc_status(badv) == "bad-version"
+
+    let extra: Vec<u8> = bytes.clone()
+    extra.push(0u8)
+    assert doc_status(extra) == "trailing"
+}
+
+test "container: decoding rejects a corrupt snapshot and an overlong length" {
+    let (snapshot, log) = doc_rga_document()
+    let bytes: Vec<u8> = encode_document(snapshot, log)
+    // Corrupt the FIBS magic inside the snapshot payload.
+    let mut_snap: Vec<u8> = bytes.clone()
+    mut_snap[6] = mut_snap[6] ^ 1u8
+    assert doc_status(mut_snap) == "bad-magic"
+
+    // A snapshot length claiming far past the buffer is truncated.
+    let claim: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x44u8, 1u8, 0xffu8, 0x01u8]
+    assert doc_status(claim) == "truncated"
+
+    // An overlong varint is corrupt.
+    let overlong: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x44u8, 1u8, 0x80u8, 0x00u8]
+    assert doc_status(overlong) == "corrupt"
+}

@@ -45,3 +45,46 @@ pub fn load_log(dir: str, key: str) -> Option<fibrine.sync.OpLog> needs { std.sy
         },
     }
 }
+
+/// Persist a document container (snapshot + suffix log) under `key` in the kv database rooted
+/// at `dir` (created if missing). The stored bytes are exactly
+/// `fibrine.store.encode_document(doc.snapshot, doc.log)`.
+pub fn save_document(dir: str, key: str, doc: fibrine.store.Document) -> () needs { std.sys.Fs } fails { kv.Error } {
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let body: Vec<u8> = fibrine.store.encode_document(doc.snapshot, doc.log)
+    let failed: Option<kv.Error> = try {
+        kv.KvDb.put(mut db, k.view_of(), body.view_of())?
+        Option<kv.Error>.None
+    } catch { e => Option<kv.Error>.Some { value: e } }
+    match failed {
+        Option.Some { value } => {
+            kv.KvDb.close_quiet(move db)
+            fail value
+        },
+        Option.None => {
+            kv.KvDb.close(move db)?
+        },
+    }
+}
+
+/// Load the document stored under `key`, or `.None` when the key is absent.
+/// Corrupt stored bytes fail with `fibrine.store.StoreError`.
+pub fn load_document(dir: str, key: str) -> Option<fibrine.store.Document> needs { std.sys.Fs } fails { kv.Error, fibrine.store.StoreError } {
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let fetched: Option<Vec<u8>> = try {
+        kv.KvDb.get(mut db, k.view_of())?
+    } catch { e => {
+        kv.KvDb.close_quiet(move db)
+        fail e
+    } }
+    kv.KvDb.close(move db)?
+    match fetched {
+        Option.None => Option<fibrine.store.Document>.None,
+        Option.Some { value } => {
+            let doc: fibrine.store.Document = fibrine.store.decode_document(value.view_of())?
+            Option<fibrine.store.Document>.Some { value: doc }
+        },
+    }
+}
