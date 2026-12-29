@@ -4,7 +4,9 @@
 host it must run on (`mac-mini-2`) is shared with the whole crew. On 2026-12-28 it never dropped
 below a 1-minute load average of 47 during a 20-minute watch; on 2026-12-29 at 03:14 (the crew's
 quiet window) the guard refused again at load 17.98, with the load rising to 23.3 in the following
-45 seconds. Crew rule: a timing claim is published only from a host with a 1-minute load average
+45 seconds. On 2026-12-29 at 11:03 CET (right after a reboot) the run started at load 5.9 and other
+threads' builds pushed it to 23-60 during the measured repetitions, so that run is not claimed
+either (its raw JSON is in `~/.capy/work/bench-vs/results/`). Crew rule: a timing claim is published only from a host with a 1-minute load average
 under 8, with the load recorded, the exact command, and the median of at least five interleaved
 runs. The numbers measured under load are in the appendix below and are explicitly **not** a
 claim.
