@@ -138,6 +138,14 @@ the full id, so the round-trip is exact and the canonical output still picks the
 Snapshots are for storage and for handing a newcomer the document; the op log stays the sync unit
 because Merkle leaves are payload hashes.
 
+`FIBD` (`fibrine.store/container.blood`) is the on-disk document: a `FIBS` snapshot plus the
+`FIBL` suffix op log that came after it, so a bootstrap is "load the snapshot, replay the suffix"
+and not "replay the whole history". `fibrine.persist.save_document` / `load_document` store that
+container in `pkg/kv`; `fibrine.verify/snapshot_roundtrip_tests.blood` proves a snapshot loses
+nothing — round-trip equality, canonical bytes, state-vector coverage and
+`merge(snapshot(a), snapshot(b)) == merge(a, b)` — with two mutation gates that a broken decoder is
+caught.
+
 ### 2.6 fibrine.undo
 
 Each local edit records the ids it inserted and deleted. Undo tombstones the inserted ids and

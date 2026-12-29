@@ -37,6 +37,13 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   `snapshot_state_vector`. A 1000-char document is 4 142 B (RGA) / 5 142 B (Fugue) as sequential
   appends and 5 927 B / 6 879 B at random positions, against 69 789 B / 90 509 B as the op log
   before the v2 codecs.
+- `FIBD` document container (`fibrine.store/container.blood`): a `FIBS` snapshot plus the `FIBL`
+  suffix op log, with `encode_document` / `decode_document` / `rebuild_rga` / `rebuild_fugue`, and
+  `fibrine.persist.save_document` / `load_document` over `pkg/kv`.
+- `fibrine.verify/snapshot_roundtrip_tests.blood`: seeded properties and two bounded exhaustive
+  models (`Proof.Proved`) for `decode(encode(state)) == state`, canonical bytes, state-vector
+  coverage and `merge(snapshot(a), snapshot(b)) == merge(a, b)`, plus two mutation gates that a
+  snapshot decoder dropping the delete bitmap or the origins is caught.
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 
