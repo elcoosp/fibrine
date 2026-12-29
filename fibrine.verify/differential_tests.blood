@@ -147,7 +147,7 @@ priv fn naive_encode_log(ops: Vec<RawOp>) -> Vec<u8> {
                 } else if o.time >= prev_time {
                     naive_put_uleb(mut out, (o.time - prev_time) << 1u64)
                 } else {
-                    naive_put_uleb(mut out, ((prev_time - o.time) << 1u64) - 1u64)
+                    naive_put_uleb(mut out, ((prev_time - o.time) << 1u64) | 1u64)
                 }
                 prev_time = o.time
             }
@@ -205,7 +205,7 @@ priv fn naive_decode_log(bytes: Vec<u8>) -> fibrine.sync.OpLog {
                 if (z & 1u64) == 0u64 {
                     times.push(prev + (z >> 1u64))
                 } else {
-                    times.push(prev - (z >> 1u64) - 1u64)
+                    times.push(prev - (z >> 1u64))
                 }
             }
         }

@@ -51,6 +51,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 - `fibrine.verify/wire_roundtrip_tests.blood`: seeded round-trip and canonical-byte properties for
   sync messages and both payload codecs, two bounded exhaustive models (`Proof.Proved`) and two
   mutation gates (a decoder that drops the last op, one that ignores payload deltas).
+- Hardening after a blind review of the v2 codecs: time deltas use a delta form that cannot trap
+  the encoder or decoder (`u64::MAX` escape + absolute value past 2^63-1), sequence deltas and
+  block counts are range-checked before the add, `decode_sync_message` rejects an unsorted or
+  duplicated state vector, and payload code points must be Unicode scalars (surrogates refused).
+  Seven regression tests cover the overflow, escape, mutation-sweep and strictness cases.
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 

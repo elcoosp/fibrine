@@ -76,33 +76,37 @@ priv fn sb_u(b: [u8], mut c: SbCursor) -> u64 fails { StoreError } {
     v
 }
 
-priv fn sb_zigzag(v: i64) -> u64 {
-    if v < 0i64 {
-        ((0i64 - v).to_u64() << 1u64) - 1u64
+/// Write `to` relative to `from` in the safe delta form used by both store codecs: even = forward,
+/// odd = backward, `u64::MAX` escape + absolute value when the magnitude cannot zigzag into 64 bits.
+priv fn sb_put_delta(mut out: Vec<u8>, from: u64, to: u64) {
+    if to >= from {
+        let m: u64 = to - from
+        if m < 0x7fff_ffff_ffff_ffffu64 {
+            sb_put_uleb(mut out, m << 1u64)
+            return
+        }
     } else {
-        v.to_u64() << 1u64
+        let m: u64 = from - to
+        if m < 0x7fff_ffff_ffff_ffffu64 {
+            sb_put_uleb(mut out, (m << 1u64) | 1u64)
+            return
+        }
     }
+    sb_put_uleb(mut out, 0xffff_ffff_ffff_ffffu64)
+    sb_put_uleb(mut out, to)
 }
 
-priv fn sb_unzigzag(z: u64) -> i64 {
-    let half: i64 = (z >> 1u64).to_i64()
-    if (z & 1u64) == 1u64 { 0i64 - half - 1i64 } else { half }
-}
-
-priv fn sb_delta(from: u64, to: u64) -> i64 {
-    if to >= from { (to - from).to_i64() } else { 0i64 - (from - to).to_i64() }
-}
-
-priv fn sb_apply_delta(prev: u64, d: i64) -> Option<u64> {
-    if d >= 0i64 {
-        let add: u64 = d.to_u64()
-        if add > 0xffff_ffff_ffff_ffffu64 - prev { Option.None } else { Option.Some(prev + add) }
-    } else if d == (0i64 - 9223372036854775807i64 - 1i64) {
-        if 9223372036854775808u64 > prev { Option.None } else { Option.Some(prev - 9223372036854775808u64) }
-    } else {
-        let mag: u64 = (0i64 - d).to_u64()
-        if mag > prev { Option.None } else { Option.Some(prev - mag) }
+priv fn sb_take_delta(b: [u8], mut c: SbCursor, from: u64) -> u64 fails { StoreError } {
+    let z: u64 = sb_u(b, mut c)?
+    if z == 0xffff_ffff_ffff_ffffu64 { return sb_u(b, mut c)? }
+    if z == 0xffff_ffff_ffff_fffeu64 { fail StoreError.Corrupt }
+    let m: u64 = z >> 1u64
+    if (z & 1u64) == 1u64 {
+        if m > from { fail StoreError.Corrupt }
+        return from - m
     }
+    if m > 0xffff_ffff_ffff_ffffu64 - from { fail StoreError.Corrupt }
+    from + m
 }
 
 priv fn sb_agent_index(agents: [u32], a: u32) -> u64 {
@@ -172,13 +176,13 @@ priv fn sb_put_prefix(tag: u8, ids: [fibrine.core.OpId], chs: [u32], deleted: [u
     if n > 0u64 {
         sb_put_uleb(mut out, ids[0].time)
         for i in 1..n {
-            sb_put_uleb(mut out, sb_zigzag(sb_delta(ids[i - 1u64].time, ids[i].time)))
+            sb_put_delta(mut out, ids[i - 1u64].time, ids[i].time)
         }
     }
     if n > 0u64 {
         sb_put_uleb(mut out, ids[0].seq)
         for i in 1..n {
-            sb_put_uleb(mut out, sb_zigzag(sb_delta(ids[i - 1u64].seq, ids[i].seq)))
+            sb_put_delta(mut out, ids[i - 1u64].seq, ids[i].seq)
         }
     }
     for i in 0..n {
@@ -268,9 +272,9 @@ priv fn sb_put_tombstones(mut out: Vec<u8>, tombstones: [fibrine.core.OpId]) {
     sb_put_uleb(mut out, uniq[0].time)
     sb_put_uleb(mut out, uniq[0].seq)
     for k in 1..uniq.len() {
-        sb_put_uleb(mut out, sb_zigzag(sb_delta(uniq[k - 1u64].agent.to_u64(), uniq[k].agent.to_u64())))
-        sb_put_uleb(mut out, sb_zigzag(sb_delta(uniq[k - 1u64].time, uniq[k].time)))
-        sb_put_uleb(mut out, sb_zigzag(sb_delta(uniq[k - 1u64].seq, uniq[k].seq)))
+        sb_put_delta(mut out, uniq[k - 1u64].agent.to_u64(), uniq[k].agent.to_u64())
+        sb_put_delta(mut out, uniq[k - 1u64].time, uniq[k].time)
+        sb_put_delta(mut out, uniq[k - 1u64].seq, uniq[k].seq)
     }
 }
 
@@ -381,7 +385,7 @@ priv fn sb_decode(bytes: [u8]) -> SbState fails { StoreError } {
         let ai: u64 = sb_u(bytes, mut c)?
         if ai >= agents.len() { fail StoreError.Corrupt }
         if have_run[0] == 1u8 && ai == last_agent[0] { fail StoreError.Corrupt }
-        if node_agents.len() + len > n { fail StoreError.Corrupt }
+        if len > n - node_agents.len() { fail StoreError.Corrupt }
         for _j in 0..len { node_agents.push(agents[ai]) }
         last_agent[0] = ai
         have_run[0] = 1u8
@@ -392,24 +396,16 @@ priv fn sb_decode(bytes: [u8]) -> SbState fails { StoreError } {
     if n > 0u64 {
         times.push(sb_u(bytes, mut c)?)
         for _i in 1..n {
-            let d: i64 = sb_unzigzag(sb_u(bytes, mut c)?)
             let prev: u64 = times[times.len() - 1u64]
-            match sb_apply_delta(prev, d) {
-                Option.Some(t) => times.push(t),
-                Option.None => fail StoreError.Corrupt,
-            }
+            times.push(sb_take_delta(bytes, mut c, prev)?)
         }
     }
     let seqs: Vec<u64> = []
     if n > 0u64 {
         seqs.push(sb_u(bytes, mut c)?)
         for _i in 1..n {
-            let d: i64 = sb_unzigzag(sb_u(bytes, mut c)?)
             let prev: u64 = seqs[seqs.len() - 1u64]
-            match sb_apply_delta(prev, d) {
-                Option.Some(s) => seqs.push(s),
-                Option.None => fail StoreError.Corrupt,
-            }
+            seqs.push(sb_take_delta(bytes, mut c, prev)?)
         }
     }
 
@@ -486,23 +482,11 @@ priv fn sb_decode(bytes: [u8]) -> SbState fails { StoreError } {
         let s0: u64 = sb_u(bytes, mut c)?
         tombstones.push(fibrine.core.OpId.new(ag0.to_u32(), t0, s0))
         for _k in 1..tcount {
-            let da: i64 = sb_unzigzag(sb_u(bytes, mut c)?)
-            let dt: i64 = sb_unzigzag(sb_u(bytes, mut c)?)
-            let ds: i64 = sb_unzigzag(sb_u(bytes, mut c)?)
             let prev: fibrine.core.OpId = tombstones[tombstones.len() - 1u64]
-            let ag: u64 = match sb_apply_delta(prev.agent.to_u64(), da) {
-                Option.Some(v) => v,
-                Option.None => fail StoreError.Corrupt,
-            }
+            let ag: u64 = sb_take_delta(bytes, mut c, prev.agent.to_u64())?
             if ag > 0xffff_ffffu64 { fail StoreError.Corrupt }
-            let t: u64 = match sb_apply_delta(prev.time, dt) {
-                Option.Some(v) => v,
-                Option.None => fail StoreError.Corrupt,
-            }
-            let s: u64 = match sb_apply_delta(prev.seq, ds) {
-                Option.Some(v) => v,
-                Option.None => fail StoreError.Corrupt,
-            }
+            let t: u64 = sb_take_delta(bytes, mut c, prev.time)?
+            let s: u64 = sb_take_delta(bytes, mut c, prev.seq)?
             let id: fibrine.core.OpId = fibrine.core.OpId.new(ag.to_u32(), t, s)
             match prev.cmp(id) {
                 std.Ordering.Less => (),

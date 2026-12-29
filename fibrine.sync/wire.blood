@@ -181,9 +181,10 @@ pub fn decode_sync_message(bytes: [u8]) -> SyncMessage fails { WireError } {
     if nops > MAX_MESSAGE_OPS { fail WireError.InvalidOp }
 
     let clocks: Vec<AgentClock> = []
-    for _i in 0..nclocks {
+    for i in 0..nclocks {
         let agent: u64 = wv_next_uleb(bytes, mut c)?
         if agent > 0xffff_ffffu64 { fail WireError.InvalidOp }
+        if i > 0u64 && clocks[i - 1u64].agent.to_u64() >= agent { fail WireError.InvalidOp }
         let seq: u64 = wv_next_uleb(bytes, mut c)?
         clocks.push(AgentClock { agent: agent.to_u32(), seq: seq })
     }

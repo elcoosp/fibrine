@@ -1,0 +1,52 @@
+namespace fibrine.sync
+
+// Regression tests for two defects a blind review found in the compact wire codecs: an unsorted
+// state vector must not decode (the state vector's sorted invariant is what its lookups rely on),
+// and a payload must not carry a surrogate code point.
+
+test "wire: an unsorted or duplicate state-vector clock is rejected" {
+    // "FIBW" 2 | clock_count 2 | op_count 0 | clocks (2, 5), (1, 1)
+    let bytes: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 2u8, 0u8, 2u8, 5u8, 1u8, 1u8]
+    let got: str = try {
+        let _ = decode_sync_message(bytes)?
+        "ok"
+    } catch {
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+    }
+    assert got == "op"
+
+    // duplicate agent too
+    let dup: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 2u8, 0u8, 1u8, 5u8, 1u8, 1u8]
+    let got2: str = try {
+        let _ = decode_sync_message(dup)?
+        "ok"
+    } catch {
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+    }
+    assert got2 == "op"
+}
+
+test "wire: a payload carrying a surrogate code point is rejected" {
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    // Insert, no origin, ch = 0xD800 encoded as a 3-byte varint (0x80 0xb0 0x03)
+    let payload: Vec<u8> = [0x00u8, 0x00u8, 0x80u8, 0xb0u8, 0x03u8]
+    let got: str = try {
+        let _ = decode_text_op(id, payload.view_of())?
+        "ok"
+    } catch {
+        WireError.InvalidTag => "tag",
+        WireError.InvalidOp => "op",
+        WireError.Overlong => "overlong",
+        WireError.Truncated => "truncated",
+        WireError.TrailingBytes => "trailing",
+    }
+    assert got == "op"
+}

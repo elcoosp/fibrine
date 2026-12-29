@@ -1,0 +1,127 @@
+namespace fibrine.store
+
+// Regression tests for the integer-overflow and canonicality paths a blind review found in the
+// FIBL and FIBS decoders: crafted frames and extreme ids must be rejected with a typed error, never
+// trap the machine.
+
+priv fn mk_status(bytes: [u8]) -> str {
+    try {
+        let _log: fibrine.sync.OpLog = decode_log(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+}
+
+priv fn fibl_prefix(agent_count: u64, op_count: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x4cu8)
+    out.push(2u8)
+    put_uleb(mut out, agent_count)
+    put_uleb(mut out, op_count)
+    out
+}
+
+test "store: a sequence delta past u64::MAX is Corrupt, not a trap" {
+    let out: Vec<u8> = fibl_prefix(1u64, 2u64)
+    put_uleb(mut out, 1u64)
+    put_uleb(mut out, 2u64)
+    put_uleb(mut out, 0xffff_ffff_ffff_ffffu64)
+    put_uleb(mut out, 1u64)
+    assert mk_status(out) == "corrupt"
+}
+
+test "store: the non-canonical odd escape in a time delta is Corrupt" {
+    let out: Vec<u8> = fibl_prefix(1u64, 2u64)
+    put_uleb(mut out, 1u64)
+    put_uleb(mut out, 2u64)
+    put_uleb(mut out, 1u64)
+    put_uleb(mut out, 1u64)
+    put_uleb(mut out, 0u64)
+    put_uleb(mut out, 0xffff_ffff_ffff_fffeu64)
+    assert mk_status(out) == "corrupt"
+}
+
+test "store: an agent count past the op count is Corrupt" {
+    let out: Vec<u8> = fibl_prefix(1u64, 1u64)
+    put_uleb(mut out, 1u64)
+    put_uleb(mut out, 0xffff_ffff_ffff_ffffu64)
+    assert mk_status(out) == "corrupt"
+}
+
+test "store: times and sequences at the edges round-trip without trapping" {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 0u64, 1u64), std.bytes.of_str("a"))
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 9223372036854775808u64, 2u64), std.bytes.of_str("b"))
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 0xffff_ffff_ffff_ffffu64, 3u64), std.bytes.of_str("c"))
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 0u64, 0xffff_ffff_ffff_ffffu64), std.bytes.of_str("d"))
+    let bytes: Vec<u8> = encode_log(log)
+    let back: fibrine.sync.OpLog = decode_log(bytes)?
+    assert back == log
+    assert encode_log(back) == bytes
+}
+
+test "snapshot: times and sequences at the edges round-trip without trapping" {
+    let r: fibrine.text.Rga = fibrine.text.Rga.new()
+    r.chars.push(fibrine.text.RgaChar { id: fibrine.core.OpId.new(1u32, 0u64, 1u64), origin: Option.None, ch: 97u32, deleted: false })
+    r.chars.push(fibrine.text.RgaChar { id: fibrine.core.OpId.new(1u32, 9223372036854775808u64, 2u64), origin: Option.None, ch: 98u32, deleted: true })
+    r.chars.push(fibrine.text.RgaChar { id: fibrine.core.OpId.new(1u32, 0xffff_ffff_ffff_ffffu64, 3u64), origin: Option.None, ch: 99u32, deleted: false })
+    r.tombstones.push(fibrine.core.OpId.new(1u32, 0xffff_ffff_ffff_ffffu64, 0xffff_ffff_ffff_ffffu64))
+    let bytes: Vec<u8> = encode_rga_snapshot(r)
+    let back: fibrine.text.Rga = decode_rga_snapshot(bytes)?
+    assert back == r
+    assert encode_rga_snapshot(back) == bytes
+}
+
+test "snapshot: single-byte mutations never trap the decoder" {
+    let r: fibrine.text.Rga = fibrine.text.Rga.new()
+    r.chars.push(fibrine.text.RgaChar { id: fibrine.core.OpId.new(1u32, 0u64, 1u64), origin: Option.None, ch: 97u32, deleted: false })
+    r.chars.push(fibrine.text.RgaChar { id: fibrine.core.OpId.new(1u32, 1u64, 2u64), origin: Option.Some(fibrine.core.OpId.new(1u32, 0u64, 1u64)), ch: 98u32, deleted: true })
+    r.tombstones.push(fibrine.core.OpId.new(2u32, 5u64, 1u64))
+    let bytes: Vec<u8> = encode_rga_snapshot(r)
+    for i in 0..bytes.len() {
+        let m: Vec<u8> = bytes.clone()
+        m[i] = 0xffu8
+        let st: str = try {
+            let _ = decode_rga_snapshot(m)?
+            "ok"
+        } catch {
+            StoreError.BadMagic => "bad-magic",
+            StoreError.BadVersion(_) => "bad-version",
+            StoreError.Truncated => "truncated",
+            StoreError.TrailingBytes => "trailing",
+            StoreError.Corrupt => "corrupt",
+        }
+        assert st == "ok" || st == "truncated" || st == "trailing" || st == "corrupt" || st == "bad-magic" || st == "bad-version"
+    }
+}
+
+test "store: single-byte mutations never trap the decoder" {
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 0u64, 1u64), std.bytes.of_str("a"))
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(1u32, 7u64, 2u64), std.bytes.of_str("bc"))
+    fibrine.sync.OpLog.append(mut log, fibrine.core.OpId.new(2u32, 3u64, 1u64), std.bytes.of_str("d"))
+    let bytes: Vec<u8> = encode_log(log)
+    for i in 0..bytes.len() {
+        let m: Vec<u8> = bytes.clone()
+        m[i] = 0xffu8
+        let st: str = try {
+            let _ = decode_log(m)?
+            "ok"
+        } catch {
+            StoreError.BadMagic => "bad-magic",
+            StoreError.BadVersion(_) => "bad-version",
+            StoreError.Truncated => "truncated",
+            StoreError.TrailingBytes => "trailing",
+            StoreError.Corrupt => "corrupt",
+        }
+        assert st == "ok" || st == "truncated" || st == "trailing" || st == "corrupt" || st == "bad-magic" || st == "bad-version"
+    }
+}

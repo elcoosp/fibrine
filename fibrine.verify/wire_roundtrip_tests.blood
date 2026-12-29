@@ -130,7 +130,10 @@ priv fn wrt_pick_ch(mut t: std.Tape) -> u32 {
         1u64 => 97u32,
         2u64 => 65533u32,
         3u64 => 1114111u32,
-        _ => t.uint_span(0u64, 1114111u64).to_u32(),
+        _ => {
+            let v: u32 = t.uint_span(0u64, 1114111u64).to_u32()
+            if v >= 0xd800u32 && v <= 0xdfffu32 { 65533u32 } else { v }
+        },
     }
 }
 
@@ -148,9 +151,12 @@ priv fn wrt_gen_payload(mut t: std.Tape) -> Vec<u8> {
 priv fn wrt_gen_message(mut t: std.Tape) -> fibrine.sync.SyncMessage {
     let clocks: Vec<fibrine.sync.AgentClock> = []
     let nclocks: u64 = t.pick(4u64)
+    let next_agent: Vec<u64> = [0u64]
     for _i in 0..nclocks {
         let agent: u32 = wrt_pick_agent(mut t)
         let seq: u64 = wrt_pick_u64(mut t)
+        if agent.to_u64() <= next_agent[0] { continue }
+        next_agent[0] = agent.to_u64()
         clocks.push(fibrine.sync.AgentClock { agent: agent, seq: seq })
     }
     let ops: Vec<fibrine.sync.OpRecord> = []
@@ -284,8 +290,8 @@ test "wire round-trip on deterministic edge messages and payloads" {
     let multi: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
         from_state: fibrine.sync.StateVector {
             clocks: [
-                fibrine.sync.AgentClock { agent: 2u32, seq: 18446744073709551615u64 },
                 fibrine.sync.AgentClock { agent: 1u32, seq: 0u64 },
+                fibrine.sync.AgentClock { agent: 2u32, seq: 18446744073709551615u64 },
             ],
         },
         ops: [

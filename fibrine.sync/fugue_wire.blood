@@ -112,6 +112,7 @@ priv fn pw_take_flag(b: [u8], at: u64) -> (bool, u64) fails { WireError } {
 priv fn pw_take_ch(b: [u8], at: u64) -> (u32, u64) fails { WireError } {
     let (v, next) = pw_take_uleb(b, at)?
     if v > 0x10ffffu64 { fail WireError.InvalidOp }
+    if v >= 0xd800u64 && v <= 0xdfffu64 { fail WireError.InvalidOp }
     (v.to_u32(), next)
 }
 
