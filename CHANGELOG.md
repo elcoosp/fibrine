@@ -48,6 +48,9 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   per-agent varint delta columns as `FIBL`; a 200-op message with 4-byte payloads is 1 414 B
   against 5 625 B in the v1 fixed-width layout. Caps unchanged, non-minimal varints rejected
   (`WireError.Overlong`, FIBW-005).
+- `fibrine.verify/wire_roundtrip_tests.blood`: seeded round-trip and canonical-byte properties for
+  sync messages and both payload codecs, two bounded exhaustive models (`Proof.Proved`) and two
+  mutation gates (a decoder that drops the last op, one that ignores payload deltas).
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 
