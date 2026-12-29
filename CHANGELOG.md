@@ -56,6 +56,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   block counts are range-checked before the add, `decode_sync_message` rejects an unsorted or
   duplicated state vector, and payload code points must be Unicode scalars (surrogates refused).
   Seven regression tests cover the overflow, escape, mutation-sweep and strictness cases.
+- Text insert fast path (`fibrine.text`): fused the integrate scans in `Rga.integrate` /
+  `Fugue.integrate`, dropped by-value copies of the char structs in the hot loops, replaced
+  swap-based tail moves with right-shifts, and returned the landing index from the Fugue insert so
+  the caller no longer re-scans. Measured at load 17 (author's harness): Fugue inserts 6.15 → 3.48 ms,
+  RGA mixed 2.13 → 1.55 ms, canonical state bytes unchanged; blind review found no regression.
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 
