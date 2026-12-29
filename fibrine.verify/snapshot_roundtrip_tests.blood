@@ -1,0 +1,577 @@
+/// fibrine.verify — snapshot round-trip preserves merge semantics.
+///
+/// A FIBS snapshot must be a lossless, canonical view of an `Rga` or `Fugue` state:
+///   * `decode(encode(state)) == state` (chars, ids, origins, deleted flags, tombstones);
+///   * `encode(decode(encode(state))) == encode(state)` (canonical bytes);
+///   * `merge(snapshot_of(a), snapshot_of(b)) == merge(a, b)` (round-trip commutes with merge);
+///   * `snapshot_state_vector(encode(state))` covers every node id in the decoded state.
+///
+/// Seeded properties exercise random edit schedules on two replicas for both CRDTs. A bounded
+/// exhaustive model checks the same laws over the four-node convergence universe; deliberately
+/// broken decoders must be caught by the same invariant.
+namespace fibrine.verify
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------------------------
+
+priv fn snap_decode_rga(bytes: [u8]) -> Option<fibrine.text.Rga> {
+    try {
+        let r: fibrine.text.Rga = fibrine.store.decode_rga_snapshot(bytes)?
+        Option.Some(r)
+    } catch {
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+priv fn snap_decode_fugue(bytes: [u8]) -> Option<fibrine.text.Fugue> {
+    try {
+        let f: fibrine.text.Fugue = fibrine.store.decode_fugue_snapshot(bytes)?
+        Option.Some(f)
+    } catch {
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+priv fn snap_state_vector(bytes: [u8]) -> Option<fibrine.sync.StateVector> {
+    try {
+        let sv: fibrine.sync.StateVector = fibrine.store.snapshot_state_vector(bytes)?
+        Option.Some(sv)
+    } catch {
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Random edit schedules
+// ---------------------------------------------------------------------------------------------
+
+@derive(Show)
+priv struct SnapRgaPair {
+    priv a: fibrine.text.Rga,
+    priv b: fibrine.text.Rga,
+}
+
+@derive(Show)
+priv struct SnapFuguePair {
+    priv a: fibrine.text.Fugue,
+    priv b: fibrine.text.Fugue,
+}
+
+priv fn snap_unit(mut t: std.Tape) -> str {
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "中"]
+    units[t.pick(6u64)].clone()
+}
+
+/// Two RGA replicas sharing a base insert history, then diverging through random inserts and
+/// deletes. One base op may be omitted from the second replica, leaving dangling origins and a
+/// tombstone whose node never arrived.
+priv fn snap_gen_rga_pair(mut t: std.Tape) -> SnapRgaPair {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let b: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let base_ops: Vec<fibrine.text.TextOp> = []
+    let base_steps: u64 = 1u64 + t.pick(3u64)
+    for _i in 0..base_steps {
+        let at: u64 = t.pick(fibrine.text.TextReplica.len(a) + 1u64)
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, at, snap_unit(mut t))
+        for o in ops { base_ops.push(o) }
+    }
+    let skip: u64 = if base_ops.len() > 1u64 && t.pick(3u64) == 0u64 {
+        t.pick(base_ops.len())
+    } else {
+        base_ops.len()
+    }
+    for i in 0..base_ops.len() {
+        if i != skip { fibrine.text.TextReplica.apply_op(mut b, base_ops[i]) }
+    }
+    if skip < base_ops.len() && t.pick(2u64) == 0u64 {
+        match base_ops[skip] {
+            fibrine.text.TextOp.Insert { id, .. } => {
+                fibrine.text.TextReplica.apply_op(mut b, fibrine.text.TextOp.Delete { target: id })
+            },
+            fibrine.text.TextOp.Delete { .. } => (),
+        }
+    }
+    let steps: u64 = 2u64 + t.pick(6u64)
+    for _i in 0..steps {
+        if t.pick(2u64) == 0u64 {
+            if t.pick(2u64) == 0u64 {
+                let at: u64 = t.pick(fibrine.text.TextReplica.len(a) + 1u64)
+                let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, at, snap_unit(mut t))
+            } else {
+                let at: u64 = t.pick(fibrine.text.TextReplica.len(b) + 1u64)
+                let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut b, at, snap_unit(mut t))
+            }
+        } else {
+            if t.pick(2u64) == 0u64 {
+                let n: u64 = fibrine.text.TextReplica.len(a)
+                if n > 0u64 {
+                    let at: u64 = t.pick(n)
+                    let _d: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, at, 1u64)
+                }
+            } else {
+                let n: u64 = fibrine.text.TextReplica.len(b)
+                if n > 0u64 {
+                    let at: u64 = t.pick(n)
+                    let _d: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut b, at, 1u64)
+                }
+            }
+        }
+    }
+    SnapRgaPair { a: a.rga.clone(), b: b.rga.clone() }
+}
+
+/// Two Fugue replicas sharing a base insert history, then diverging through random inserts and
+/// deletes, with the same optional omitted base op as the RGA schedule.
+priv fn snap_gen_fugue_pair(mut t: std.Tape) -> SnapFuguePair {
+    let a: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let b: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let base_ops: Vec<fibrine.text.FugueOp> = []
+    let base_steps: u64 = 1u64 + t.pick(3u64)
+    for _i in 0..base_steps {
+        let at: u64 = t.pick(fibrine.text.FugueReplica.len(a) + 1u64)
+        let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, at, snap_unit(mut t))
+        for o in ops { base_ops.push(o) }
+    }
+    let skip: u64 = if base_ops.len() > 1u64 && t.pick(3u64) == 0u64 {
+        t.pick(base_ops.len())
+    } else {
+        base_ops.len()
+    }
+    for i in 0..base_ops.len() {
+        if i != skip { fibrine.text.FugueReplica.apply_op(mut b, base_ops[i]) }
+    }
+    if skip < base_ops.len() && t.pick(2u64) == 0u64 {
+        match base_ops[skip] {
+            fibrine.text.FugueOp.Insert { id, .. } => {
+                fibrine.text.FugueReplica.apply_op(mut b, fibrine.text.FugueOp.Delete { target: id })
+            },
+            fibrine.text.FugueOp.Delete { .. } => (),
+        }
+    }
+    let steps: u64 = 2u64 + t.pick(6u64)
+    for _i in 0..steps {
+        if t.pick(2u64) == 0u64 {
+            if t.pick(2u64) == 0u64 {
+                let at: u64 = t.pick(fibrine.text.FugueReplica.len(a) + 1u64)
+                let _ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut a, at, snap_unit(mut t))
+            } else {
+                let at: u64 = t.pick(fibrine.text.FugueReplica.len(b) + 1u64)
+                let _ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut b, at, snap_unit(mut t))
+            }
+        } else {
+            if t.pick(2u64) == 0u64 {
+                let n: u64 = fibrine.text.FugueReplica.len(a)
+                if n > 0u64 {
+                    let at: u64 = t.pick(n)
+                    let _d: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut a, at, 1u64)
+                }
+            } else {
+                let n: u64 = fibrine.text.FugueReplica.len(b)
+                if n > 0u64 {
+                    let at: u64 = t.pick(n)
+                    let _d: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut b, at, 1u64)
+                }
+            }
+        }
+    }
+    SnapFuguePair { a: a.fugue.clone(), b: b.fugue.clone() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round-trip and merge-commutation laws
+// ---------------------------------------------------------------------------------------------
+
+priv fn snap_rga_state_ok(r: fibrine.text.Rga) -> bool {
+    let bytes: Vec<u8> = fibrine.store.encode_rga_snapshot(r)
+    let back: Option<fibrine.text.Rga> = snap_decode_rga(bytes)
+    match back {
+        Option.None => false,
+        Option.Some { value: decoded } => {
+            if decoded != r { return false }
+            if fibrine.store.encode_rga_snapshot(decoded) != bytes { return false }
+            match snap_state_vector(bytes) {
+                Option.None => false,
+                Option.Some { value: sv } => {
+                    for c in decoded.chars {
+                        if !fibrine.sync.StateVector.covers(sv, c.id) { return false }
+                    }
+                    true
+                },
+            }
+        },
+    }
+}
+
+priv fn snap_fugue_state_ok(f: fibrine.text.Fugue) -> bool {
+    let bytes: Vec<u8> = fibrine.store.encode_fugue_snapshot(f)
+    let back: Option<fibrine.text.Fugue> = snap_decode_fugue(bytes)
+    match back {
+        Option.None => false,
+        Option.Some { value: decoded } => {
+            if decoded != f { return false }
+            if fibrine.store.encode_fugue_snapshot(decoded) != bytes { return false }
+            match snap_state_vector(bytes) {
+                Option.None => false,
+                Option.Some { value: sv } => {
+                    for c in decoded.chars {
+                        if !fibrine.sync.StateVector.covers(sv, c.id) { return false }
+                    }
+                    true
+                },
+            }
+        },
+    }
+}
+
+priv fn snap_rga_pair_ok(p: SnapRgaPair) -> bool {
+    if !snap_rga_state_ok(p.a) { return false }
+    if !snap_rga_state_ok(p.b) { return false }
+    let da: Option<fibrine.text.Rga> = snap_decode_rga(fibrine.store.encode_rga_snapshot(p.a))
+    let db: Option<fibrine.text.Rga> = snap_decode_rga(fibrine.store.encode_rga_snapshot(p.b))
+    match da {
+        Option.None => false,
+        Option.Some { value: a } => match db {
+            Option.None => false,
+            Option.Some { value: b } => {
+                let live_ab: fibrine.text.Rga = fibrine.text.Rga.merge(p.a, p.b)
+                let snap_ab: fibrine.text.Rga = fibrine.text.Rga.merge(a, b)
+                let live_ba: fibrine.text.Rga = fibrine.text.Rga.merge(p.b, p.a)
+                let snap_ba: fibrine.text.Rga = fibrine.text.Rga.merge(b, a)
+                snap_ab == live_ab && snap_ba == live_ba &&
+                    fibrine.store.encode_rga_snapshot(snap_ab) == fibrine.store.encode_rga_snapshot(live_ab)
+            },
+        },
+    }
+}
+
+priv fn snap_fugue_pair_ok(p: SnapFuguePair) -> bool {
+    if !snap_fugue_state_ok(p.a) { return false }
+    if !snap_fugue_state_ok(p.b) { return false }
+    let da: Option<fibrine.text.Fugue> = snap_decode_fugue(fibrine.store.encode_fugue_snapshot(p.a))
+    let db: Option<fibrine.text.Fugue> = snap_decode_fugue(fibrine.store.encode_fugue_snapshot(p.b))
+    match da {
+        Option.None => false,
+        Option.Some { value: a } => match db {
+            Option.None => false,
+            Option.Some { value: b } => {
+                let live_ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(p.a, p.b)
+                let snap_ab: fibrine.text.Fugue = fibrine.text.Fugue.merge(a, b)
+                let live_ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(p.b, p.a)
+                let snap_ba: fibrine.text.Fugue = fibrine.text.Fugue.merge(b, a)
+                snap_ab == live_ab && snap_ba == live_ba &&
+                    fibrine.store.encode_fugue_snapshot(snap_ab) == fibrine.store.encode_fugue_snapshot(live_ab)
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Seeded differential/property tests
+// ---------------------------------------------------------------------------------------------
+
+test "snapshot property: Rga round-trip, canonical bytes, state vector and merge commutation" (seed: u64) {
+    verify.property(
+        .{ name: "snap_rga_roundtrip", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> bool {
+            let p: SnapRgaPair = snap_gen_rga_pair(mut t)
+            snap_rga_state_ok(p.a) && snap_rga_state_ok(p.b) && snap_rga_pair_ok(p)
+        },
+    )
+}
+
+test "snapshot property: Fugue round-trip, canonical bytes, state vector and merge commutation" (seed: u64) {
+    verify.property(
+        .{ name: "snap_fugue_roundtrip", seed: seed, trials: 128u64 },
+        |mut t: std.Tape| -> bool {
+            let p: SnapFuguePair = snap_gen_fugue_pair(mut t)
+            snap_fugue_state_ok(p.a) && snap_fugue_state_ok(p.b) && snap_fugue_pair_ok(p)
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bounded exhaustive models: every reachable state of the four-node convergence universe
+// ---------------------------------------------------------------------------------------------
+
+@derive(Copy)
+pub struct SnapshotRgaModel {}
+
+impl verify.Named<TextAct> for SnapshotRgaModel {
+    fn action_name(_m: Self, a: TextAct) -> str {
+        verify.Named.action_name(TextModel {}, a)
+    }
+}
+
+pub fn snapshot_rga_check(s: TextState, mut broken: Vec<verify.FailureId>) {
+    if !snap_rga_state_ok(s.a) || !snap_rga_state_ok(s.b) {
+        broken.push(verify.FailureId.invariant("snapshot-rga", verify.FailureKind.Custom("roundtrip")))
+    }
+    let da: Option<fibrine.text.Rga> = snap_decode_rga(fibrine.store.encode_rga_snapshot(s.a))
+    let db: Option<fibrine.text.Rga> = snap_decode_rga(fibrine.store.encode_rga_snapshot(s.b))
+    match da {
+        Option.None => broken.push(verify.FailureId.invariant("snapshot-rga", verify.FailureKind.Custom("roundtrip"))),
+        Option.Some { value: a } => match db {
+            Option.None => broken.push(verify.FailureId.invariant("snapshot-rga", verify.FailureKind.Custom("roundtrip"))),
+            Option.Some { value: b } => {
+                if fibrine.text.Rga.merge(a, b) != fibrine.text.Rga.merge(s.a, s.b) {
+                    broken.push(verify.FailureId.invariant("snapshot-rga", verify.FailureKind.Custom("merge-commute")))
+                }
+            },
+        },
+    }
+}
+
+impl verify.Model<TextState, TextAct> for SnapshotRgaModel {
+    fn init(_m: Self, mut out: Vec<TextState>) {
+        out.push(TextState {
+            a: fibrine.text.Rga.new(),
+            b: fibrine.text.Rga.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: TextState, mut out: Vec<TextAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(TextAct.InsertA { node: node })
+            out.push(TextAct.InsertB { node: node })
+            out.push(TextAct.DeleteA { node: node })
+            out.push(TextAct.DeleteB { node: node })
+        }
+        out.push(TextAct.MergeAB)
+        out.push(TextAct.MergeBA)
+    }
+    fn step(_m: Self, s: TextState, a: TextAct) -> Option<TextState> { text_step(s, a) }
+    fn check(_m: Self, s: TextState, mut broken: Vec<verify.FailureId>) { snapshot_rga_check(s, mut broken) }
+}
+
+@derive(Copy)
+pub struct SnapshotFugueModel {}
+
+impl verify.Named<FugueAct> for SnapshotFugueModel {
+    fn action_name(_m: Self, a: FugueAct) -> str {
+        verify.Named.action_name(FugueModel {}, a)
+    }
+}
+
+pub fn snapshot_fugue_check(s: FugueState, mut broken: Vec<verify.FailureId>) {
+    if !snap_fugue_state_ok(s.a) || !snap_fugue_state_ok(s.b) {
+        broken.push(verify.FailureId.invariant("snapshot-fugue", verify.FailureKind.Custom("roundtrip")))
+    }
+    let da: Option<fibrine.text.Fugue> = snap_decode_fugue(fibrine.store.encode_fugue_snapshot(s.a))
+    let db: Option<fibrine.text.Fugue> = snap_decode_fugue(fibrine.store.encode_fugue_snapshot(s.b))
+    match da {
+        Option.None => broken.push(verify.FailureId.invariant("snapshot-fugue", verify.FailureKind.Custom("roundtrip"))),
+        Option.Some { value: a } => match db {
+            Option.None => broken.push(verify.FailureId.invariant("snapshot-fugue", verify.FailureKind.Custom("roundtrip"))),
+            Option.Some { value: b } => {
+                if fibrine.text.Fugue.merge(a, b) != fibrine.text.Fugue.merge(s.a, s.b) {
+                    broken.push(verify.FailureId.invariant("snapshot-fugue", verify.FailureKind.Custom("merge-commute")))
+                }
+            },
+        },
+    }
+}
+
+impl verify.Model<FugueState, FugueAct> for SnapshotFugueModel {
+    fn init(_m: Self, mut out: Vec<FugueState>) {
+        out.push(FugueState {
+            a: fibrine.text.Fugue.new(),
+            b: fibrine.text.Fugue.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: FugueState, mut out: Vec<FugueAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(FugueAct.InsertA { node: node })
+            out.push(FugueAct.InsertB { node: node })
+            out.push(FugueAct.DeleteA { node: node })
+            out.push(FugueAct.DeleteB { node: node })
+        }
+        out.push(FugueAct.MergeAB)
+        out.push(FugueAct.MergeBA)
+    }
+    fn step(_m: Self, s: FugueState, a: FugueAct) -> Option<FugueState> { fugue_step(s, a) }
+    fn check(_m: Self, s: FugueState, mut broken: Vec<verify.FailureId>) { snapshot_fugue_check(s, mut broken) }
+}
+
+// Exhaustive over the four-node universe: every reachable replica state and merge order. A pass is
+// Proof.Proved; a violation fails with the shortest trace.
+test "snapshot proof: RGA round-trip and merge commutation over the four-node universe" {
+    let sp = verify.spec<SnapshotRgaModel, TextState, TextAct>(SnapshotRgaModel {})
+    let space = sp.explore(.{ name: "snapshot-rga" })
+    assert space.states_len() > 100u64
+}
+
+test "snapshot proof: Fugue round-trip and merge commutation over the four-node universe" {
+    let sp = verify.spec<SnapshotFugueModel, FugueState, FugueAct>(SnapshotFugueModel {})
+    let space = sp.explore(.{ name: "snapshot-fugue" })
+    assert space.states_len() > 100u64
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mutation gate: deliberately broken snapshot decoders must be caught
+// ---------------------------------------------------------------------------------------------
+
+/// Broken decoder: drops the deleted bitmap of every decoded RGA node.
+priv fn snap_broken_decode_drop_deleted(bytes: [u8]) -> Option<fibrine.text.Rga> {
+    match snap_decode_rga(bytes) {
+        Option.None => Option.None,
+        Option.Some { value: r } => {
+            let chars: Vec<fibrine.text.RgaChar> = []
+            for c in r.chars {
+                chars.push(fibrine.text.RgaChar {
+                    id: c.id,
+                    origin: c.origin,
+                    ch: c.ch,
+                    deleted: false,
+                })
+            }
+            Option.Some(fibrine.text.Rga { chars: chars, tombstones: r.tombstones })
+        },
+    }
+}
+
+/// Broken decoder: clears every RGA origin, shifting all nodes to the front.
+priv fn snap_broken_decode_shift_origin(bytes: [u8]) -> Option<fibrine.text.Rga> {
+    match snap_decode_rga(bytes) {
+        Option.None => Option.None,
+        Option.Some { value: r } => {
+            let chars: Vec<fibrine.text.RgaChar> = []
+            for c in r.chars {
+                chars.push(fibrine.text.RgaChar {
+                    id: c.id,
+                    origin: Option.None,
+                    ch: c.ch,
+                    deleted: c.deleted,
+                })
+            }
+            Option.Some(fibrine.text.Rga { chars: chars, tombstones: r.tombstones })
+        },
+    }
+}
+
+pub fn snapshot_broken_rga_check(s: TextState, mut broken: Vec<verify.FailureId>) {
+    let decoded: Option<fibrine.text.Rga> = snap_broken_decode_drop_deleted(
+        fibrine.store.encode_rga_snapshot(s.a),
+    )
+    let ok: bool = match decoded {
+        Option.None => false,
+        Option.Some { value: r } => r == s.a,
+    }
+    if !ok {
+        broken.push(verify.FailureId.invariant("snapshot-broken", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+@derive(Copy)
+pub struct SnapshotBrokenRgaModel {}
+
+impl verify.Named<TextAct> for SnapshotBrokenRgaModel {
+    fn action_name(_m: Self, a: TextAct) -> str {
+        verify.Named.action_name(TextModel {}, a)
+    }
+}
+
+impl verify.Model<TextState, TextAct> for SnapshotBrokenRgaModel {
+    fn init(_m: Self, mut out: Vec<TextState>) {
+        out.push(TextState {
+            a: fibrine.text.Rga.new(),
+            b: fibrine.text.Rga.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: TextState, mut out: Vec<TextAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(TextAct.InsertA { node: node })
+            out.push(TextAct.InsertB { node: node })
+            out.push(TextAct.DeleteA { node: node })
+            out.push(TextAct.DeleteB { node: node })
+        }
+        out.push(TextAct.MergeAB)
+        out.push(TextAct.MergeBA)
+    }
+    fn step(_m: Self, s: TextState, a: TextAct) -> Option<TextState> { text_step(s, a) }
+    fn check(_m: Self, s: TextState, mut broken: Vec<verify.FailureId>) { snapshot_broken_rga_check(s, mut broken) }
+}
+
+pub fn snapshot_broken_origin_check(s: TextState, mut broken: Vec<verify.FailureId>) {
+    let decoded: Option<fibrine.text.Rga> = snap_broken_decode_shift_origin(
+        fibrine.store.encode_rga_snapshot(s.a),
+    )
+    let ok: bool = match decoded {
+        Option.None => false,
+        Option.Some { value: r } => r == s.a,
+    }
+    if !ok {
+        broken.push(verify.FailureId.invariant("snapshot-broken-origin", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+@derive(Copy)
+pub struct SnapshotBrokenOriginModel {}
+
+impl verify.Named<TextAct> for SnapshotBrokenOriginModel {
+    fn action_name(_m: Self, a: TextAct) -> str {
+        verify.Named.action_name(TextModel {}, a)
+    }
+}
+
+impl verify.Model<TextState, TextAct> for SnapshotBrokenOriginModel {
+    fn init(_m: Self, mut out: Vec<TextState>) {
+        out.push(TextState {
+            a: fibrine.text.Rga.new(),
+            b: fibrine.text.Rga.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: TextState, mut out: Vec<TextAct>) {
+        for node: u8 in 0..4u8 {
+            out.push(TextAct.InsertA { node: node })
+            out.push(TextAct.InsertB { node: node })
+            out.push(TextAct.DeleteA { node: node })
+            out.push(TextAct.DeleteB { node: node })
+        }
+        out.push(TextAct.MergeAB)
+        out.push(TextAct.MergeBA)
+    }
+    fn step(_m: Self, s: TextState, a: TextAct) -> Option<TextState> { text_step(s, a) }
+    fn check(_m: Self, s: TextState, mut broken: Vec<verify.FailureId>) { snapshot_broken_origin_check(s, mut broken) }
+}
+
+test "mutation gate: snapshot decoder that drops the deleted bitmap is Caught by verify.breaks" {
+    let sp = verify.spec<SnapshotBrokenRgaModel, TextState, TextAct>(SnapshotBrokenRgaModel {})
+    let proof = sp.try_explore(.{ name: "snapshot-drop-deleted" }).verdict
+    let verdict = verify.breaks(
+        "snapshot-drop-deleted",
+        proof,
+        .{ op: .Some("snapshot-broken"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: snapshot decoder that shifts an origin is Caught by verify.breaks" {
+    let sp = verify.spec<SnapshotBrokenOriginModel, TextState, TextAct>(SnapshotBrokenOriginModel {})
+    let proof = sp.try_explore(.{ name: "snapshot-shift-origin" }).verdict
+    let verdict = verify.breaks(
+        "snapshot-shift-origin",
+        proof,
+        .{ op: .Some("snapshot-broken-origin"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
