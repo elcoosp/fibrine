@@ -114,6 +114,15 @@ RGA remains the simpler reference; `Fugue` is the default choice for editing.
 - `audit.blood` — `op_inclusion_proof(log, id)` returns the `pkg/merkle` inclusion proof for the
   operation's leaf; `verify_op_inclusion(head, proof, index, payload)` checks it; `agent_head` and
   `log_head` name the per-agent tree head and a single content root over the whole log.
+- Wire format `FIBW` v2 (`wire.blood`): a state vector of `(agent uleb, seq uleb)` clocks plus
+  per-agent varint delta columns (seq deltas, ZigZag time deltas, uleb lengths) and a payload
+  column — the same scheme as `FIBL`. A 200-op message with 4-byte payloads is 1 414 B against
+  5 625 B in the v1 fixed-width layout. `MAX_CLOCKS = 1024`, `MAX_MESSAGE_OPS = 4096` and a 1 MiB
+  payload cap are checked before allocating; non-minimal varints are `WireError.Overlong`
+  (FIBW-005).
+- Payload codecs (`fugue_wire.blood`, `wire.blood`): a text-op payload carries neither its own
+  `OpId` nor its origin's — both are relative to the record (`encode_text_op` / `decode_text_op`
+  for RGA, `encode_fugue_op` / `decode_fugue_op` for Fugue).
 - `pull` / `absorb` / `sync_round` — the protocol. `absorb` is idempotent and `pull` recomputes the
   plan from scratch, so drops, duplicates and reordering are harmless.
 

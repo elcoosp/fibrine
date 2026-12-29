@@ -44,6 +44,10 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   models (`Proof.Proved`) for `decode(encode(state)) == state`, canonical bytes, state-vector
   coverage and `merge(snapshot(a), snapshot(b)) == merge(a, b)`, plus two mutation gates that a
   snapshot decoder dropping the delete bitmap or the origins is caught.
+- `FIBW` v2 sync wire frame (`fibrine.sync/wire.blood`): state vector as uleb pairs plus the same
+  per-agent varint delta columns as `FIBL`; a 200-op message with 4-byte payloads is 1 414 B
+  against 5 625 B in the v1 fixed-width layout. Caps unchanged, non-minimal varints rejected
+  (`WireError.Overlong`, FIBW-005).
 - Numbers audit: `docs/performance.md` gains the measured encoding sizes; README/CLAIMS/STATUS
   now cite only what reproduces on the current tree.
 
