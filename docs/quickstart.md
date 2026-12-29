@@ -110,6 +110,31 @@ map and aligns each local `TextReplica` with the merged body.
 prints the title, nested revision, body and notes through `std.sys.Stdio`, and returns `0` only
 when `replicas_agree` holds.
 
+## Bootstrapping a document from a snapshot
+
+Once a document is long, the full op log is the wrong thing to keep loading. `fibrine.store`
+gives you two codecs — the replayable op log (`FIBL`) and the state snapshot (`FIBS`) — plus a
+container (`FIBD`) that holds a snapshot and the suffix op log that came after it:
+
+```blood
+let snap: Vec<u8> = fibrine.store.encode_rga_snapshot(my_replica.rga)
+let doc_bytes: Vec<u8> = fibrine.store.encode_document(snap, suffix_log)
+fibrine.persist.save_document(dir, "doc", snap, suffix_log)?   # pkg/kv, cap .Fs
+let document: fibrine.store.Document = load_document(dir, "doc")?
+let rga: fibrine.text.Rga = fibrine.store.rebuild_rga(document)?
+```
+
+- `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
+  (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A
+  1000-character document is about 5.9 KB (RGA) / 6.9 KB (Fugue) against 10.6 KB / 16.0 KB as an
+  op log.
+- `rebuild_rga` / `rebuild_fugue` replay only the suffix log on top of the snapshot.
+- The op log stays the unit of sync (Merkle leaves are payload hashes); the snapshot is for
+  storage and for handing a newcomer the document.
+- `fibrine.verify/snapshot_roundtrip_tests.blood` proves a snapshot loses nothing: round-trip
+  equality, canonical bytes, state-vector coverage and `merge(snapshot(a), snapshot(b)) ==
+  merge(a, b)`.
+
 ## Package map
 
 | Package | Role |
@@ -120,8 +145,8 @@ when `replicas_agree` holds.
 | `fibrine.doc` | `DocMap`: LWW scalars, recursive nested maps, collaborative text |
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, reconciliation, `pull`/`absorb`/`sync_round`, wire codecs |
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
-| `fibrine.store` | columnar op-log encoding, BLAKE3 content address |
-| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (capability `.Fs`) |
+| `fibrine.store` | varint-column op-log encoding (`FIBL`), state snapshot (`FIBS`), `FIBD` document container, BLAKE3 content address |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` and `save_document` / `load_document` (capability `.Fs`) |
 | `fibrine.verify` | convergence models and in-language proofs (`pkg/verify`) |
 | `fibrine.obs` | deterministic merge workload and bench |
 | `fibrine.wasm` | wasm32 demo |
