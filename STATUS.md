@@ -55,6 +55,18 @@ root cause is fixed and the proof re-runs.
 
 - 2026-12-26 — wave 3: `fibrine.persist` (kv), `DocMap` convergence proof (2889 states) + 3 mutation variants, browser WASM demo page, round-2 fuzz (richtext, doc, hostile wire, undo stress).
 
+## Known (open, low severity)
+
+- **Tombstone parity is not exact.** `fibrine.text.Rga.apply` / `Fugue.apply` record a tombstone for
+  a delete even when the target node is already present, while a local `TextReplica.delete` only
+  marks the node dead. Two replicas that reach the same text by different paths (`local delete` vs
+  `remote replay`) are therefore equal on `chars` and `text` but can differ on `tombstones`, so
+  `rga == rga` and the snapshot digest can differ until a merge. Found by the wave-H blind review
+  (pre-existing, not introduced by the insert fast path). A first fix attempt (mark-only on a
+  present node) broke the undo restore paths, which intentionally clear and re-add tombstones, so
+  it was reverted; the right fix drops a tombstone as soon as its node arrives and teaches undo
+  that rule. Not on the critical path: `merge`, sync and convergence are unaffected.
+
 ## Defects the proofs caught (kept as regression history)
 
 1. **OR-Set idempotence** — a tombstoned pair stayed in `pairs`; `merge(s, s) != s`.
