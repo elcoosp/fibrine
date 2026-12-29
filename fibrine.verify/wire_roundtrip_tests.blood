@@ -1,0 +1,656 @@
+/// fibrine.verify — compact wire message (FIBW v2) and payload codecs round-trip.
+///
+/// A sync message is a lossless, canonical frame:
+///   * `decode_sync_message(encode_sync_message(m)) == m` for canonical messages;
+///   * `encode_sync_message(decode_sync_message(encode_sync_message(m))) == encode_sync_message(m)`.
+/// The compact payload codecs (RGA and Fugue) are lossless and canonical against their record id:
+///   * `decode_text_op(id, encode_text_op(id, op)) == op` and the Fugue equivalent;
+///   * re-encoding a decoded payload yields the same bytes.
+/// Seeded properties cover random op logs and random all-OpId deltas (including u64 extremes);
+/// bounded exhaustive models prove the same laws over small op/clock and payload universes;
+/// deliberately broken decoders must be caught by the same invariants.
+namespace fibrine.verify
+
+// ---------------------------------------------------------------------------------------------
+// Decode helpers
+// ---------------------------------------------------------------------------------------------
+
+priv fn wrt_decode_sync(bytes: [u8]) -> Option<fibrine.sync.SyncMessage> {
+    try {
+        Option.Some(fibrine.sync.decode_sync_message(bytes)?)
+    } catch {
+        fibrine.sync.WireError.Truncated => Option.None,
+        fibrine.sync.WireError.TrailingBytes => Option.None,
+        fibrine.sync.WireError.InvalidTag => Option.None,
+        fibrine.sync.WireError.InvalidOp => Option.None,
+        fibrine.sync.WireError.Overlong => Option.None,
+    }
+}
+
+priv fn wrt_decode_text(record: fibrine.core.OpId, bytes: [u8]) -> Option<fibrine.text.TextOp> {
+    try {
+        Option.Some(fibrine.sync.decode_text_op(record, bytes)?)
+    } catch {
+        fibrine.sync.WireError.Truncated => Option.None,
+        fibrine.sync.WireError.TrailingBytes => Option.None,
+        fibrine.sync.WireError.InvalidTag => Option.None,
+        fibrine.sync.WireError.InvalidOp => Option.None,
+        fibrine.sync.WireError.Overlong => Option.None,
+    }
+}
+
+priv fn wrt_decode_fugue(record: fibrine.core.OpId, bytes: [u8]) -> Option<fibrine.text.FugueOp> {
+    try {
+        Option.Some(fibrine.sync.decode_fugue_op(record, bytes)?)
+    } catch {
+        fibrine.sync.WireError.Truncated => Option.None,
+        fibrine.sync.WireError.TrailingBytes => Option.None,
+        fibrine.sync.WireError.InvalidTag => Option.None,
+        fibrine.sync.WireError.InvalidOp => Option.None,
+        fibrine.sync.WireError.Overlong => Option.None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Message and payload round-trip laws
+// ---------------------------------------------------------------------------------------------
+
+priv fn wrt_message_ok(m: fibrine.sync.SyncMessage) -> bool {
+    let bytes: Vec<u8> = fibrine.sync.encode_sync_message(m)
+    match wrt_decode_sync(bytes) {
+        Option.None => false,
+        Option.Some { value: decoded } => {
+            if decoded != m { return false }
+            fibrine.sync.encode_sync_message(decoded) == bytes
+        },
+    }
+}
+
+priv fn wrt_text_payload_ok(record: fibrine.core.OpId, op: fibrine.text.TextOp) -> bool {
+    let bytes: Vec<u8> = fibrine.sync.encode_text_op(record, op)
+    match wrt_decode_text(record, bytes) {
+        Option.None => false,
+        Option.Some { value: decoded } => {
+            if decoded != op { return false }
+            fibrine.sync.encode_text_op(record, decoded) == bytes
+        },
+    }
+}
+
+priv fn wrt_fugue_payload_ok(record: fibrine.core.OpId, op: fibrine.text.FugueOp) -> bool {
+    let bytes: Vec<u8> = fibrine.sync.encode_fugue_op(record, op)
+    match wrt_decode_fugue(record, bytes) {
+        Option.None => false,
+        Option.Some { value: decoded } => {
+            if decoded != op { return false }
+            fibrine.sync.encode_fugue_op(record, decoded) == bytes
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Random generation
+// ---------------------------------------------------------------------------------------------
+
+/// Draw a value biased towards varint boundary sizes and the u64 extremes.
+priv fn wrt_pick_u64(mut t: std.Tape) -> u64 {
+    match t.pick(8u64) {
+        0u64 => 0u64,
+        1u64 => 1u64,
+        2u64 => 127u64,
+        3u64 => 128u64,
+        4u64 => 16384u64,
+        5u64 => 9223372036854775808u64,
+        6u64 => 18446744073709551615u64,
+        _ => t.uint_span(0u64, 1000000u64),
+    }
+}
+
+/// Draw an agent id including the u32 maximum.
+priv fn wrt_pick_agent(mut t: std.Tape) -> u32 {
+    match t.pick(4u64) {
+        0u64 => 0u32,
+        1u64 => 1u32,
+        2u64 => t.pick(300u64).to_u32(),
+        _ => 4294967295u32,
+    }
+}
+
+priv fn wrt_pick_id(mut t: std.Tape) -> fibrine.core.OpId {
+    let agent: u32 = wrt_pick_agent(mut t)
+    let time: u64 = wrt_pick_u64(mut t)
+    let seq: u64 = wrt_pick_u64(mut t)
+    fibrine.core.OpId.new(agent, time, seq)
+}
+
+/// Draw a Unicode scalar value including the extremes and multi-byte boundaries.
+priv fn wrt_pick_ch(mut t: std.Tape) -> u32 {
+    match t.pick(5u64) {
+        0u64 => 0u32,
+        1u64 => 97u32,
+        2u64 => 65533u32,
+        3u64 => 1114111u32,
+        _ => t.uint_span(0u64, 1114111u64).to_u32(),
+    }
+}
+
+priv fn wrt_gen_payload(mut t: std.Tape) -> Vec<u8> {
+    let len: u64 = t.pick(24u64)
+    let out: Vec<u8> = []
+    for _i in 0..len {
+        out.push(t.pick(256u64).to_u8())
+    }
+    out
+}
+
+/// A canonical sync message: clocks in draw order, ops sorted by `(agent, seq)` with ascending
+/// sequence numbers per agent and arbitrary Lamport times.
+priv fn wrt_gen_message(mut t: std.Tape) -> fibrine.sync.SyncMessage {
+    let clocks: Vec<fibrine.sync.AgentClock> = []
+    let nclocks: u64 = t.pick(4u64)
+    for _i in 0..nclocks {
+        let agent: u32 = wrt_pick_agent(mut t)
+        let seq: u64 = wrt_pick_u64(mut t)
+        clocks.push(fibrine.sync.AgentClock { agent: agent, seq: seq })
+    }
+    let ops: Vec<fibrine.sync.OpRecord> = []
+    let pool: Vec<u32> = [0u32, 1u32, 2u32, 4294967295u32]
+    for agent in pool {
+        if t.pick(2u64) == 0u64 {
+            let count: u64 = t.pick(3u64)
+            let seq: u64 = wrt_pick_u64(mut t)
+            for i in 0..count {
+                if i > 0u64 {
+                    let inc: u64 = 1u64 + t.pick(32u64)
+                    if seq <= 18446744073709551615u64 - inc {
+                        seq = seq + inc
+                    } else {
+                        seq = 18446744073709551615u64
+                    }
+                }
+                let time: u64 = wrt_pick_u64(mut t)
+                let payload: Vec<u8> = wrt_gen_payload(mut t)
+                ops.push(fibrine.sync.OpRecord {
+                    id: fibrine.core.OpId.new(agent, time, seq),
+                    payload: payload,
+                })
+            }
+        }
+    }
+    fibrine.sync.SyncMessage {
+        from_state: fibrine.sync.StateVector { clocks: clocks },
+        ops: ops,
+    }
+}
+
+@derive(Show)
+priv struct WrtTextCase {
+    priv record: fibrine.core.OpId,
+    priv op: fibrine.text.TextOp,
+}
+
+@derive(Show)
+priv struct WrtFugueCase {
+    priv record: fibrine.core.OpId,
+    priv op: fibrine.text.FugueOp,
+}
+
+priv fn wrt_gen_text_case(mut t: std.Tape) -> WrtTextCase {
+    let record: fibrine.core.OpId = wrt_pick_id(mut t)
+    let op: fibrine.text.TextOp = if t.pick(2u64) == 0u64 {
+        let origin: Option<fibrine.core.OpId> = if t.pick(2u64) == 0u64 {
+            Option.Some(wrt_pick_id(mut t))
+        } else {
+            Option.None
+        }
+        let ch: u32 = wrt_pick_ch(mut t)
+        fibrine.text.TextOp.Insert { id: record, origin: origin, ch: ch }
+    } else {
+        let target: fibrine.core.OpId = wrt_pick_id(mut t)
+        fibrine.text.TextOp.Delete { target: target }
+    }
+    WrtTextCase { record: record, op: op }
+}
+
+priv fn wrt_gen_fugue_case(mut t: std.Tape) -> WrtFugueCase {
+    let record: fibrine.core.OpId = wrt_pick_id(mut t)
+    let op: fibrine.text.FugueOp = if t.pick(2u64) == 0u64 {
+        let left: Option<fibrine.core.OpId> = if t.pick(2u64) == 0u64 {
+            Option.Some(wrt_pick_id(mut t))
+        } else {
+            Option.None
+        }
+        let right: Option<fibrine.core.OpId> = if t.pick(2u64) == 0u64 {
+            Option.Some(wrt_pick_id(mut t))
+        } else {
+            Option.None
+        }
+        let ch: u32 = wrt_pick_ch(mut t)
+        fibrine.text.FugueOp.Insert { id: record, left: left, right: right, ch: ch }
+    } else {
+        let target: fibrine.core.OpId = wrt_pick_id(mut t)
+        fibrine.text.FugueOp.Delete { target: target }
+    }
+    WrtFugueCase { record: record, op: op }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Seeded property tests
+// ---------------------------------------------------------------------------------------------
+
+test "wire property: sync message round-trip and canonical bytes" (seed: u64) {
+    verify.property(
+        .{ name: "wire_message_roundtrip", seed: seed, trials: 256u64 },
+        |mut t: std.Tape| -> bool {
+            let m: fibrine.sync.SyncMessage = wrt_gen_message(mut t)
+            wrt_message_ok(m)
+        },
+    )
+}
+
+test "wire property: RGA payload round-trip and canonical bytes" (seed: u64) {
+    verify.property(
+        .{ name: "wire_text_payload", seed: seed, trials: 256u64 },
+        |mut t: std.Tape| -> bool {
+            let c: WrtTextCase = wrt_gen_text_case(mut t)
+            wrt_text_payload_ok(c.record, c.op)
+        },
+    )
+}
+
+test "wire property: Fugue payload round-trip and canonical bytes" (seed: u64) {
+    verify.property(
+        .{ name: "wire_fugue_payload", seed: seed, trials: 256u64 },
+        |mut t: std.Tape| -> bool {
+            let c: WrtFugueCase = wrt_gen_fugue_case(mut t)
+            wrt_fugue_payload_ok(c.record, c.op)
+        },
+    )
+}
+
+test "wire round-trip on deterministic edge messages and payloads" {
+    let empty: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage.empty()
+    let one: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
+        from_state: fibrine.sync.StateVector {
+            clocks: [fibrine.sync.AgentClock { agent: 1u32, seq: 42u64 }],
+        },
+        ops: [
+            fibrine.sync.OpRecord {
+                id: fibrine.core.OpId.new(1u32, 7u64, 42u64),
+                payload: std.bytes.of_str("x"),
+            },
+        ],
+    }
+    let multi: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
+        from_state: fibrine.sync.StateVector {
+            clocks: [
+                fibrine.sync.AgentClock { agent: 2u32, seq: 18446744073709551615u64 },
+                fibrine.sync.AgentClock { agent: 1u32, seq: 0u64 },
+            ],
+        },
+        ops: [
+            fibrine.sync.OpRecord {
+                id: fibrine.core.OpId.new(1u32, 0u64, 1u64),
+                payload: [],
+            },
+            fibrine.sync.OpRecord {
+                id: fibrine.core.OpId.new(1u32, 18446744073709551615u64, 2u64),
+                payload: [0u8, 255u8],
+            },
+            fibrine.sync.OpRecord {
+                id: fibrine.core.OpId.new(4294967295u32, 18446744073709551615u64, 18446744073709551615u64),
+                payload: std.bytes.of_str("tail"),
+            },
+        ],
+    }
+    let cases: Vec<fibrine.sync.SyncMessage> = [empty, one, multi]
+    for m in cases {
+        assert wrt_message_ok(m)
+    }
+    for n: u8 in 0..6u8 {
+        let c: WrtPayloadCase = wrt_payload_case(n)
+        assert wrt_text_payload_ok(c.record, c.text)
+        assert wrt_fugue_payload_ok(c.record, c.fugue)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bounded exhaustive models
+// ---------------------------------------------------------------------------------------------
+
+/// The four-operation universe: two operations for each of two agents, plus an empty payload and
+/// payloads crossing the single-byte length boundary.
+pub fn wrt_op_record(idx: u8) -> fibrine.sync.OpRecord {
+    match idx {
+        0u8 => fibrine.sync.OpRecord {
+            id: fibrine.core.OpId.new(1u32, 1u64, 1u64),
+            payload: std.bytes.of_str("a"),
+        },
+        1u8 => fibrine.sync.OpRecord {
+            id: fibrine.core.OpId.new(1u32, 1u64, 2u64),
+            payload: std.bytes.of_str("bb"),
+        },
+        2u8 => fibrine.sync.OpRecord {
+            id: fibrine.core.OpId.new(2u32, 100u64, 1u64),
+            payload: [],
+        },
+        _ => fibrine.sync.OpRecord {
+            id: fibrine.core.OpId.new(2u32, 0u64, 3u64),
+            payload: [0u8, 255u8],
+        },
+    }
+}
+
+priv fn wrt_record_cmp(a: fibrine.sync.OpRecord, b: fibrine.sync.OpRecord) -> std.Ordering {
+    let by_agent: std.Ordering = a.id.agent.cmp(b.id.agent)
+    if by_agent != std.Ordering.Equal { return by_agent }
+    a.id.seq.cmp(b.id.seq)
+}
+
+@derive(Copy, Eq, Hash)
+pub enum WireMsgAct {
+    AddOp { idx: u8 }
+    Observe { agent: u8, seq: u8 }
+}
+
+pub fn wrt_msg_check(s: fibrine.sync.SyncMessage, mut broken: Vec<verify.FailureId>) {
+    if !wrt_message_ok(s) {
+        broken.push(verify.FailureId.invariant("wire-message", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+/// Broken message decoder: drops the last operation of every frame.
+priv fn wrt_broken_decode_message(bytes: [u8]) -> Option<fibrine.sync.SyncMessage> {
+    match wrt_decode_sync(bytes) {
+        Option.None => Option.None,
+        Option.Some { value: m } => {
+            let ops: Vec<fibrine.sync.OpRecord> = []
+            for i in 0..m.ops.len() {
+                if i + 1u64 < m.ops.len() { ops.push(m.ops[i].clone()) }
+            }
+            Option.Some(fibrine.sync.SyncMessage { from_state: m.from_state.clone(), ops: ops })
+        },
+    }
+}
+
+pub fn wrt_broken_msg_check(s: fibrine.sync.SyncMessage, mut broken: Vec<verify.FailureId>) {
+    let bytes: Vec<u8> = fibrine.sync.encode_sync_message(s)
+    let ok: bool = match wrt_broken_decode_message(bytes) {
+        Option.None => false,
+        Option.Some { value: m } => m == s,
+    }
+    if !ok {
+        broken.push(verify.FailureId.invariant("wire-broken", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+@derive(Copy)
+pub struct WireMsgModel {
+    priv broken: bool,
+}
+
+impl verify.Named<WireMsgAct> for WireMsgModel {
+    fn action_name(_m: Self, a: WireMsgAct) -> str {
+        match a {
+            WireMsgAct.AddOp { idx } => "add ${idx}",
+            WireMsgAct.Observe { agent, seq } => "observe ${agent}:${seq}",
+        }
+    }
+}
+
+impl verify.Model<fibrine.sync.SyncMessage, WireMsgAct> for WireMsgModel {
+    fn init(_m: Self, mut out: Vec<fibrine.sync.SyncMessage>) {
+        out.push(fibrine.sync.SyncMessage.empty())
+    }
+    fn actions(_m: Self, _s: fibrine.sync.SyncMessage, mut out: Vec<WireMsgAct>) {
+        for idx: u8 in 0..4u8 {
+            out.push(WireMsgAct.AddOp { idx: idx })
+        }
+        for agent: u8 in 1..3u8 {
+            for seq: u8 in 0..3u8 {
+                out.push(WireMsgAct.Observe { agent: agent, seq: seq })
+            }
+        }
+    }
+    fn step(_m: Self, s: fibrine.sync.SyncMessage, a: WireMsgAct) -> Option<fibrine.sync.SyncMessage> {
+        match a {
+            WireMsgAct.AddOp { idx } => {
+                if idx >= 4u8 { return Option.None }
+                let r: fibrine.sync.OpRecord = wrt_op_record(idx)
+                let ops: Vec<fibrine.sync.OpRecord> = s.ops.clone()
+                for o in ops {
+                    if o.id == r.id { return Option.None }
+                }
+                ops.push(r)
+                ops.sort_by { x, y => wrt_record_cmp(x, y) }
+                Option.Some(fibrine.sync.SyncMessage {
+                    from_state: s.from_state.clone(),
+                    ops: ops,
+                })
+            },
+            WireMsgAct.Observe { agent, seq } => {
+                let sv: fibrine.sync.StateVector = s.from_state.clone()
+                fibrine.sync.StateVector.observe(mut sv, agent.to_u32(), seq.to_u64())
+                Option.Some(fibrine.sync.SyncMessage {
+                    from_state: sv,
+                    ops: s.ops.clone(),
+                })
+            },
+        }
+    }
+    fn check(m: Self, s: fibrine.sync.SyncMessage, mut broken: Vec<verify.FailureId>) {
+        if m.broken {
+            wrt_broken_msg_check(s, mut broken)
+        } else {
+            wrt_msg_check(s, mut broken)
+        }
+    }
+}
+
+test "wire proof: sync message round-trip and canonical bytes over the bounded op/clock universe" {
+    let sp = verify.spec<WireMsgModel, fibrine.sync.SyncMessage, WireMsgAct>(WireMsgModel { broken: false })
+    let space = sp.explore(.{ name: "wire-message" })
+    assert space.states_len() > 100u64
+}
+
+/// One bounded payload case: a record id and the text and Fugue operations carried by that record.
+@derive(Copy, Eq, Show)
+priv struct WrtPayloadCase {
+    priv record: fibrine.core.OpId,
+    priv text: fibrine.text.TextOp,
+    priv fugue: fibrine.text.FugueOp,
+}
+
+priv fn wrt_payload_case(n: u8) -> WrtPayloadCase {
+    match n {
+        0u8 => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Insert { id: r, origin: Option.None, ch: 97u32 },
+                fugue: fibrine.text.FugueOp.Insert {
+                    id: r,
+                    left: Option.None,
+                    right: Option.None,
+                    ch: 97u32,
+                },
+            }
+        },
+        1u8 => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 10u64, 1u64)
+            let origin: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 4u64, 9u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Insert { id: r, origin: Option.Some(origin), ch: 128512u32 },
+                fugue: fibrine.text.FugueOp.Insert {
+                    id: r,
+                    left: Option.Some(origin),
+                    right: Option.None,
+                    ch: 128512u32,
+                },
+            }
+        },
+        2u8 => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 7u64, 3u64)
+            let target: fibrine.core.OpId = fibrine.core.OpId.new(3u32, 5u64, 2u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Delete { target: target },
+                fugue: fibrine.text.FugueOp.Delete { target: target },
+            }
+        },
+        3u8 => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(4294967295u32, 18446744073709551615u64, 18446744073709551615u64)
+            let origin: fibrine.core.OpId = fibrine.core.OpId.new(4294967295u32, 0u64, 0u64)
+            let right: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 1u64, 1u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Insert { id: r, origin: Option.Some(origin), ch: 1114111u32 },
+                fugue: fibrine.text.FugueOp.Insert {
+                    id: r,
+                    left: Option.Some(origin),
+                    right: Option.Some(right),
+                    ch: 0u32,
+                },
+            }
+        },
+        4u8 => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(2u32, 18446744073709551615u64, 1u64)
+            let left: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 18446744073709551615u64, 18446744073709551615u64)
+            let right: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 0u64, 0u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Insert { id: r, origin: Option.None, ch: 0u32 },
+                fugue: fibrine.text.FugueOp.Insert {
+                    id: r,
+                    left: Option.Some(left),
+                    right: Option.Some(right),
+                    ch: 0u32,
+                },
+            }
+        },
+        _ => {
+            let r: fibrine.core.OpId = fibrine.core.OpId.new(4294967295u32, 0u64, 18446744073709551615u64)
+            let target: fibrine.core.OpId = fibrine.core.OpId.new(4294967294u32, 18446744073709551615u64, 0u64)
+            WrtPayloadCase {
+                record: r,
+                text: fibrine.text.TextOp.Delete { target: target },
+                fugue: fibrine.text.FugueOp.Delete { target: target },
+            }
+        },
+    }
+}
+
+pub fn wrt_payload_check(s: u8, mut broken: Vec<verify.FailureId>) {
+    let c: WrtPayloadCase = wrt_payload_case(s)
+    if !wrt_text_payload_ok(c.record, c.text) || !wrt_fugue_payload_ok(c.record, c.fugue) {
+        broken.push(verify.FailureId.invariant("wire-payload", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+/// Broken payload decoder: ignores the record-relative time/seq deltas of every id and uses the
+/// record's own time and seq instead.
+priv fn wrt_broken_decode_text(record: fibrine.core.OpId, bytes: [u8]) -> Option<fibrine.text.TextOp> {
+    match wrt_decode_text(record, bytes) {
+        Option.None => Option.None,
+        Option.Some { value: op } => match op {
+            fibrine.text.TextOp.Insert { id, origin, ch } => {
+                let bad: Option<fibrine.core.OpId> = match origin {
+                    Option.None => Option.None,
+                    Option.Some { value: o } => Option.Some(fibrine.core.OpId.new(o.agent, record.time, record.seq)),
+                }
+                Option.Some(fibrine.text.TextOp.Insert { id: id, origin: bad, ch: ch })
+            },
+            fibrine.text.TextOp.Delete { target } => Option.Some(fibrine.text.TextOp.Delete {
+                target: fibrine.core.OpId.new(target.agent, record.time, record.seq),
+            }),
+        },
+    }
+}
+
+pub fn wrt_broken_payload_check(s: u8, mut broken: Vec<verify.FailureId>) {
+    let c: WrtPayloadCase = wrt_payload_case(s)
+    let bytes: Vec<u8> = fibrine.sync.encode_text_op(c.record, c.text)
+    let ok: bool = match wrt_broken_decode_text(c.record, bytes) {
+        Option.None => false,
+        Option.Some { value: op } => op == c.text,
+    }
+    if !ok {
+        broken.push(verify.FailureId.invariant("wire-payload-broken", verify.FailureKind.Custom("roundtrip")))
+    }
+}
+
+@derive(Copy, Eq, Hash)
+pub enum WirePayloadAct {
+    Pick { idx: u8 }
+}
+
+@derive(Copy)
+pub struct WirePayloadModel {
+    priv broken: bool,
+}
+
+impl verify.Named<WirePayloadAct> for WirePayloadModel {
+    fn action_name(_m: Self, a: WirePayloadAct) -> str {
+        match a {
+            WirePayloadAct.Pick { idx } => "pick ${idx}",
+        }
+    }
+}
+
+impl verify.Model<u8, WirePayloadAct> for WirePayloadModel {
+    fn init(_m: Self, mut out: Vec<u8>) {
+        out.push(0u8)
+    }
+    fn actions(_m: Self, _s: u8, mut out: Vec<WirePayloadAct>) {
+        for idx: u8 in 0..6u8 {
+            out.push(WirePayloadAct.Pick { idx: idx })
+        }
+    }
+    fn step(_m: Self, _s: u8, a: WirePayloadAct) -> Option<u8> {
+        match a {
+            WirePayloadAct.Pick { idx } => {
+                if idx < 6u8 { Option.Some(idx) } else { Option.None }
+            },
+        }
+    }
+    fn check(m: Self, s: u8, mut broken: Vec<verify.FailureId>) {
+        if m.broken {
+            wrt_broken_payload_check(s, mut broken)
+        } else {
+            wrt_payload_check(s, mut broken)
+        }
+    }
+}
+
+test "wire proof: payload round-trip and canonical bytes over the bounded payload universe" {
+    let sp = verify.spec<WirePayloadModel, u8, WirePayloadAct>(WirePayloadModel { broken: false })
+    let space = sp.explore(.{ name: "wire-payload" })
+    assert space.states_len() == 6u64
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mutation gates: deliberately broken decoders must be caught
+// ---------------------------------------------------------------------------------------------
+
+test "mutation gate: wire decoder that drops the last op is Caught by verify.breaks" {
+    let sp = verify.spec<WireMsgModel, fibrine.sync.SyncMessage, WireMsgAct>(WireMsgModel { broken: true })
+    let proof = sp.try_explore(.{ name: "wire-drop-last" }).verdict
+    let verdict = verify.breaks(
+        "wire-drop-last",
+        proof,
+        .{ op: .Some("wire-broken"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
+
+test "mutation gate: payload decoder that ignores an id delta is Caught by verify.breaks" {
+    let sp = verify.spec<WirePayloadModel, u8, WirePayloadAct>(WirePayloadModel { broken: true })
+    let proof = sp.try_explore(.{ name: "wire-payload-broken" }).verdict
+    let verdict = verify.breaks(
+        "wire-payload-broken",
+        proof,
+        .{ op: .Some("wire-payload-broken"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
