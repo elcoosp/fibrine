@@ -7,37 +7,39 @@ claim needs ABBA-interleaved runs (A,B,B,A, >= 5 pairs) with the load recorded; 
 number needs a 1-minute load under 8. The shared Mac mini ran this benchmark at load 22.7 before and
 35.6 after, so the ratios below are the claim and the milliseconds are indicative only.
 
-## Result — 2026-12-29, ABBA interleaved, median of 5 measured pairs
+## Result — quiet host, 2026-12-29 14:0x CET (load 6.22 → 6.04)
 
 Workload: 2 replicas, 1000 single-character edits (`inserts`: all inserts; `mixed`: 749 inserts +
-251 deletes), sync every 50 operations, deterministic schedule (`mulberry32(20261228)`), 2 warm-up
-pairs, `bench_bin` (Blood 0.0.26, release) for fibrine and Node v26.15.0 for yjs 13.6.27,
-@automerge/automerge 3.2.1, loro-crdt 1.10.2. 1-minute load 22.71 before, 35.62 after; every run
-recorded its own load.
+251 deletes), sync every 50 operations, deterministic schedule (`mulberry32(20261228)`), 2 warm-up +
+5 measured runs, implementation order reversed on odd reps. `bench_bin` (Blood 0.0.26, release) for
+fibrine, Node v26.15.0 for yjs 13.6.27, @automerge/automerge 3.2.1, loro-crdt 1.10.2. Captured by
+the crew's Perf Demon thread with `sh run-quiet.sh`; 1-minute load 6.22 before, 6.04 after.
 
-| Variant | Implementation | median ms | ratio vs fastest |
-|---|---|---:|---:|
-| inserts | fibrine RGA | 3.41 | 1.00× |
-| inserts | Loro | 7.93 | 2.33× slower |
-| inserts | Yjs | 8.49 | 2.49× slower |
-| inserts | fibrine Fugue | 8.83 | 2.59× slower |
-| inserts | Automerge | 922.3 | 270.8× slower |
-| mixed | fibrine RGA | 2.41 | 1.00× |
-| mixed | fibrine Fugue | 5.84 | 2.42× slower |
-| mixed | Yjs | 7.36 | 3.06× slower |
-| mixed | Loro | 9.28 | 3.86× slower |
-| mixed | Automerge | 956.0 | 397.2× slower |
+| Variant | Implementation | median ms | vs fibrine RGA | state bytes |
+|---|---|---:|---:|---:|
+| inserts | Yjs | 2.98 | 0.94× (6% faster) | 16 202 |
+| inserts | fibrine RGA | 3.17 | 1.00× | 10 495 |
+| inserts | Loro | 3.47 | 1.09× slower | 6 519 |
+| inserts | fibrine Fugue | 6.15 | 1.94× slower | 15 996 |
+| inserts | Automerge | 55.27 | 17.4× slower | 3 807 |
+| mixed | fibrine RGA | 2.13 | 1.00× | 7 720 |
+| mixed | Yjs | 2.95 | 1.38× slower | 12 304 |
+| mixed | fibrine Fugue | 3.91 | 1.83× slower | 11 617 |
+| mixed | Loro | 4.44 | 2.08× slower | 5 422 |
+| mixed | Automerge | 55.54 | 26.1× slower | 3 508 |
 
-All five implementations converged their two replicas to the same final length in both variants
-(`length_agreement=true`).
+All five implementations converged their two replicas to the same final length in both variants.
 
-- **Where fibrine wins**: `Rga` is the fastest of the five on this workload — 2.3–2.5× ahead of
-  Loro and Yjs on inserts, 3.1–3.9× on mixed edits.
-- **Where fibrine neither wins nor loses**: `FugueReplica` is at parity with Yjs/Loro on inserts
-  (0.90–0.96×, i.e. very slightly slower) and 1.3–1.6× faster on mixed edits.
-- **Caveat that keeps this honest**: the load was 22–36, not under 8. An absolute-ms run on a
-  quiet host is still on the list; the numbers above move together with load, the ordering did not
-  across the runs we did (loaded 03:00 slot and this one agree).
+- **Honest reading**: on a quiet host Yjs is ~6% faster than fibrine's `Rga` on pure inserts and
+  Loro is ~9% slower; `Rga` is the fastest on the mixed workload (1.4× ahead of Yjs, 2.1× of Loro)
+  and `FugueReplica` is ~1.9× behind `Rga` on both. Automerge is 17–26× behind everything.
+- **Load caveat that changed the story**: an ABBA run earlier the same day at host load 22.7 → 35.6
+  had fibrine's `Rga` 2.3–2.5× ahead of Yjs/Loro on inserts and Automerge at 922–956 ms. The
+  relative ordering of the two fastest implementations flipped under load: the Node implementations
+  degrade much more than the native binary. Only the quiet-host numbers are published as a claim.
+- **What this is not**: a memory or throughput-under-program-size benchmark (1000 characters is
+  small), and the CRDT algorithms differ (YATA, Fugue-like, RGA-like, Fugue), so this compares the
+  shipped implementations, not the algorithms alone.
 
 ## State size (measured; not load-dependent)
 

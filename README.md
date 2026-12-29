@@ -216,11 +216,12 @@ deletes — all five implementations produce the same final text for every sched
 Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 
 On throughput — 1000 single-character edits across two replicas, synced every 50 operations,
-ABBA-interleaved medians on a shared host (load 22.7 → 35.6, so ratios are the claim, milliseconds
-are indicative; [`docs/benchmarks.md`](docs/internal/benchmarks.md)) — `Rga` is the fastest of the
-five: 2.3–2.5× ahead of Loro and Yjs on inserts and 3.1–3.9× on mixed edits, with Automerge 270–400×
-behind. `FugueReplica` is at parity with Yjs/Loro on inserts and 1.3–1.6× faster on mixed edits.
-Absolute timings wait for a host under load 8.
+medians of five runs on a host at 1-minute load 6 (Perf Demon capture, [`docs/benchmarks.md`](docs/internal/benchmarks.md))
+— fibrine's `Rga` is **3.17 ms** on inserts against Yjs 2.98 ms and Loro 3.47 ms (Yjs ~6% ahead),
+**2.13 ms** on mixed edits (1.4× ahead of Yjs, 2.1× of Loro), and Automerge is 17–26× behind.
+`FugueReplica` is ~1.9× slower than `Rga`. On state size a 1000-character document is 10.5 KB
+(RGA) / 16.0 KB (Fugue) as a replayable op log and 5.9 KB / 6.9 KB as a snapshot, against Yjs
+16.2 KB, Loro 6.5 KB and Automerge 3.8 KB.
 
 ## Status
 
