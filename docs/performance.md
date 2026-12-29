@@ -171,6 +171,9 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood run --release fibrine.obs.main     # release, compare with [merge]
 blood run fibrine.obs.main               # debug VM, compare with [merge_debug]
 
+# Encoding sizes (deterministic; matches the Encoding sizes table)
+blood run --release fibrine.obs.sizes.main
+
 # Text timings; each perf test prints `ns=...` via dbg
 blood test -k 'perf:' fibrine.text --show-output
 
@@ -186,20 +189,26 @@ differ across hosts, so compare ratios and the SLO bounds, not raw nanoseconds.
 
 ## Encoding sizes
 
-Measured 2026-12-29 on the merged tree (Blood 0.0.26), 1000 single-character inserts at random
-positions into one replica, measured inside `fibrine.store` with a temporary probe test:
+Measured 2026-12-29 on the merged tree (Blood 0.0.26), 1000 single-character inserts of `"x"` at
+random positions into one replica (seed 20261228, mulberry32), produced by `fibrine.obs`:
 
 | | RGA (`TextReplica`) | Fugue (`FugueReplica`) |
 |---|---:|---:|
-| `encode_log` (op log, `FIBL` v2 + compact payloads) | 10 569 B | 15 984 B |
-| `encode_log_compressed` | 4 454 B | 8 525 B |
-| `encode_snapshot` (`FIBS` state snapshot) | 5 927 B | 6 879 B |
+| `encode_log` (op log, `FIBL` v2 + compact payloads) | 10 491 B | 15 994 B |
+| `encode_log_compressed` | 4 452 B | 8 511 B |
+| `encode_snapshot` (`FIBS` state snapshot) | 5 911 B | 6 916 B |
 | op log before the v2 codecs (flat v1, full-id payloads) | 69 789 B | 90 509 B |
 
-Sequential single-character appends are smaller still (RGA log 9 011 B, snapshot 4 142 B; Fugue log
-13 011 B, snapshot 5 142 B). For reference, the same 1000-edit workload costs Yjs 15 610 B, Loro
-8 297 B and Automerge 4 899 B as state snapshots (all measured on a shared host — see
-[`internal/benchmarks.md`](internal/benchmarks.md)).
+Sequential single-character appends are smaller still (RGA log 9 008 B, snapshot 4 142 B; Fugue log
+10 008 B, snapshot 5 142 B). A 200-operation FIBW v2 sync message is 1 919 B. For reference, the
+same 1000-edit workload costs Yjs 15 610 B, Loro 8 297 B and Automerge 4 899 B as state snapshots
+(all measured on a shared host — see [`internal/benchmarks.md`](internal/benchmarks.md)).
+
+Reproduce with:
+
+```sh
+blood run --release fibrine.obs.sizes.main
+```
 
 The store test (`compress_tests.blood`) asserts only a >4× ratio on a repetitive 64-op shape.
 

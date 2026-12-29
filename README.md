@@ -192,7 +192,7 @@ typed errors.
 | `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (`caps: [.Fs]`) |
 | `fibrine.clot` | SQLite operation-log store through the clot ORM |
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
-| `fibrine.obs` | deterministic merge workload and throughput bench |
+| `fibrine.obs` | deterministic merge workload, throughput bench and encoding-size report |
 | `fibrine.wasm` | wasm32 cdylib plus a self-contained `demo.html` |
 | `fibrine.fuzz` | coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync |
 
