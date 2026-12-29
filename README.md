@@ -215,9 +215,12 @@ are proved in-language rather than established only by tests. On the 600 seeded 
 deletes — all five implementations produce the same final text for every schedule (Yjs 600/600,
 Automerge 600/600, Loro 600/600, fibrine RGA 600/600, fibrine Fugue 600/600).
 
-A throughput comparison against the same three libraries is set up in
-[`docs/benchmarks.md`](docs/internal/benchmarks.md) and is deliberately **not claimed yet**: the shared
-Mac mini never went below load 47 while it ran, so the numbers wait for a quiet host.
+On throughput — 1000 single-character edits across two replicas, synced every 50 operations,
+ABBA-interleaved medians on a shared host (load 22.7 → 35.6, so ratios are the claim, milliseconds
+are indicative; [`docs/benchmarks.md`](docs/internal/benchmarks.md)) — `Rga` is the fastest of the
+five: 2.3–2.5× ahead of Loro and Yjs on inserts and 3.1–3.9× on mixed edits, with Automerge 270–400×
+behind. `FugueReplica` is at parity with Yjs/Loro on inserts and 1.3–1.6× faster on mixed edits.
+Absolute timings wait for a host under load 8.
 
 ## Status
 

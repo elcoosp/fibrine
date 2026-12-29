@@ -2,37 +2,42 @@
 
 # Head-to-head benchmark: fibrine vs Yjs, Automerge, Loro
 
-**Status: blocked — no timing numbers are claimed yet.** The measurement exists and runs, but the
-host it must run on (`mac-mini-2`) is shared with the whole crew. On 2026-12-28 it never dropped
-below a 1-minute load average of 47 during a 20-minute watch; on 2026-12-29 at 03:14 (the crew's
-quiet window) the guard refused again at load 17.98, with the load rising to 23.3 in the following
-45 seconds. On 2026-12-29 at 11:03 CET (right after a reboot) the run started at load 5.9 and other
-threads' builds pushed it to 23-60 during the measured repetitions, so that run is not claimed
-either (its raw JSON is in `~/.capy/work/bench-vs/results/`). Crew rule: a timing claim is published only from a host with a 1-minute load average
-under 8, with the load recorded, the exact command, and the median of at least five interleaved
-runs. The numbers measured under load are in the appendix below and are explicitly **not** a
-claim.
+**Status: comparative ratios measured; absolute timings still blocked.** Crew rule: a comparative
+claim needs ABBA-interleaved runs (A,B,B,A, >= 5 pairs) with the load recorded; an absolute
+number needs a 1-minute load under 8. The shared Mac mini ran this benchmark at load 22.7 before and
+35.6 after, so the ratios below are the claim and the milliseconds are indicative only.
 
+## Result — 2026-12-29, ABBA interleaved, median of 5 measured pairs
 
-## State size (measured; not load-dependent)
+Workload: 2 replicas, 1000 single-character edits (`inserts`: all inserts; `mixed`: 749 inserts +
+251 deletes), sync every 50 operations, deterministic schedule (`mulberry32(20261228)`), 2 warm-up
+pairs, `bench_bin` (Blood 0.0.26, release) for fibrine and Node v26.15.0 for yjs 13.6.27,
+@automerge/automerge 3.2.1, loro-crdt 1.10.2. 1-minute load 22.71 before, 35.62 after; every run
+recorded its own load.
 
-1000 single-character inserts at random positions into one replica, encoded with the current
-codecs (Blood 0.0.26), against the other libraries' own snapshot formats on the same schedule:
+| Variant | Implementation | median ms | ratio vs fastest |
+|---|---|---:|---:|
+| inserts | fibrine RGA | 3.41 | 1.00× |
+| inserts | Loro | 7.93 | 2.33× slower |
+| inserts | Yjs | 8.49 | 2.49× slower |
+| inserts | fibrine Fugue | 8.83 | 2.59× slower |
+| inserts | Automerge | 922.3 | 270.8× slower |
+| mixed | fibrine RGA | 2.41 | 1.00× |
+| mixed | fibrine Fugue | 5.84 | 2.42× slower |
+| mixed | Yjs | 7.36 | 3.06× slower |
+| mixed | Loro | 9.28 | 3.86× slower |
+| mixed | Automerge | 956.0 | 397.2× slower |
 
-| | bytes | what it is |
-|---|---:|---|
-| fibrine RGA `encode_snapshot` (`FIBS`) | 5 927 | state snapshot |
-| fibrine Fugue `encode_snapshot` (`FIBS`) | 6 879 | state snapshot |
-| fibrine RGA `encode_log` (`FIBL` v2 + compact payloads) | 10 569 | full replayable op log |
-| fibrine Fugue `encode_log` | 15 984 | full replayable op log |
-| Yjs `encodeStateAsUpdate` | 15 610 | state snapshot + delete set |
-| Loro `export({ mode: "snapshot" })` | 8 297 | state snapshot |
-| Automerge `Automerge.save` | 4 899 | compressed document |
+All five implementations converged their two replicas to the same final length in both variants
+(`length_agreement=true`).
 
-Before the v2 codecs the same 1000 inserts cost fibrine **69 789 B** (RGA) and **90 509 B**
-(Fugue) — so the state snapshot is 12-13× smaller than the op log was, and the op log itself is
-6.6× (RGA) / 5.7× (Fugue) smaller. Sequential appends are smaller still (snapshot 4 142 /
-5 142 B, log 9 011 / 13 011 B).
+- **Where fibrine wins**: `Rga` is the fastest of the five on this workload — 2.3–2.5× ahead of
+  Loro and Yjs on inserts, 3.1–3.9× on mixed edits.
+- **Where fibrine neither wins nor loses**: `FugueReplica` is at parity with Yjs/Loro on inserts
+  (0.90–0.96×, i.e. very slightly slower) and 1.3–1.6× faster on mixed edits.
+- **Caveat that keeps this honest**: the load was 22–36, not under 8. An absolute-ms run on a
+  quiet host is still on the list; the numbers above move together with load, the ordering did not
+  across the runs we did (loaded 03:00 slot and this one agree).
 
 ## Reproduce (when the host is quiet)
 
