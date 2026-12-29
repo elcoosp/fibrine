@@ -125,7 +125,25 @@ priv fn canonical(mut nodes: Vec<RgaChar>, tombstones: [fibrine.core.OpId]) -> V
 /// front when its origin is absent). Anything else falls back to the canonical rebuild.
 pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
     let ch: u32 = scalar_or_replacement(c.ch)
-    match index_of(r.chars, c.id) {
+    let n: u64 = r.chars.len()
+    if n == 0u64 {
+        let dead: bool = c.deleted || has_tombstone(r.tombstones, c.id)
+        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
+        return
+    }
+    let dup: Option<u64> = Option.None
+    let max_id: fibrine.core.OpId = r.chars[0u64].id
+    let origin_idx: Option<u64> = Option.None
+    for i in 0..n {
+        let xid: fibrine.core.OpId = r.chars[i].id
+        if xid == c.id { dup = Option.Some(i) }
+        if xid > max_id { max_id = xid }
+        match c.origin {
+            Option.Some(o) => if xid == o && origin_idx is Option.None { origin_idx = Option.Some(i) },
+            Option.None => (),
+        }
+    }
+    match dup {
         Option.Some(i) => {
             if c.deleted || has_tombstone(r.tombstones, c.id) { r.chars[i].deleted = true }
             return
@@ -133,29 +151,19 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
         Option.None => (),
     }
     let dead: bool = c.deleted || has_tombstone(r.tombstones, c.id)
-    let n: u64 = r.chars.len()
-    if n == 0u64 {
-        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
-        return
-    }
-    let max_id: fibrine.core.OpId = r.chars[0u64].id
-    for i in 1..n {
-        if r.chars[i].id > max_id { max_id = r.chars[i].id }
-    }
     if c.id > max_id {
-        let at: u64 = match c.origin {
-            Option.Some(o) => match index_of(r.chars, o) {
-                Option.Some(i) => i + 1u64,
-                Option.None => 0u64,
-            },
+        let at: u64 = match origin_idx {
+            Option.Some(i) => i + 1u64,
             Option.None => 0u64,
         }
-        r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
+        let node: RgaChar = RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead }
+        r.chars.push(node)
         let j: u64 = r.chars.len() - 1u64
         while j > at {
-            r.chars.swap(j, j - 1u64)
+            r.chars[j] = r.chars[j - 1u64]
             j -= 1u64
         }
+        r.chars[at] = node
         return
     }
     let nodes: Vec<RgaChar> = r.chars.clone()
@@ -194,8 +202,8 @@ pub fn Rga.merge(a: Rga, other: Rga) -> Rga {
 /// Number of visible characters.
 pub fn Rga.len(r: Rga) -> u64 {
     let n: u64 = 0u64
-    for c in r.chars {
-        if !c.deleted { n += 1u64 }
+    for i in 0..r.chars.len() {
+        if !r.chars[i].deleted { n += 1u64 }
     }
     n
 }
@@ -225,8 +233,8 @@ priv fn push_utf8(mut out: Vec<u8>, cp: u32) {
 /// The visible text.
 pub fn Rga.text(r: Rga) -> str {
     let bytes: Vec<u8> = []
-    for c in r.chars {
-        if !c.deleted { push_utf8(mut bytes, c.ch) }
+    for i in 0..r.chars.len() {
+        if !r.chars[i].deleted { push_utf8(mut bytes, r.chars[i].ch) }
     }
     std.text.from_utf8(bytes) ?? ""
 }
@@ -251,12 +259,15 @@ pub fn TextReplica.new(agent: u32) -> TextReplica {
 pub fn TextReplica.id_before(r: TextReplica, at: u64) -> Option<fibrine.core.OpId> {
     let seen: u64 = 0u64
     let last: Option<fibrine.core.OpId> = Option.None
-    for c in r.rga.chars {
-        if !c.deleted {
+    let n: u64 = r.rga.chars.len()
+    let i: u64 = 0u64
+    while i < n {
+        if !r.rga.chars[i].deleted {
             if seen == at { break }
-            last = Option.Some(c.id)
+            last = Option.Some(r.rga.chars[i].id)
             seen += 1u64
         }
+        i += 1u64
     }
     last
 }
@@ -284,11 +295,10 @@ pub fn TextReplica.delete(mut r: TextReplica, at: u64, count: u64) -> Vec<TextOp
     let seen: u64 = 0u64
     let idx: u64 = 0u64
     while idx < r.rga.chars.len() && ops.len() < count {
-        let c: RgaChar = r.rga.chars[idx]
-        if !c.deleted {
+        if !r.rga.chars[idx].deleted {
             if seen >= at {
                 r.rga.chars[idx].deleted = true
-                ops.push(TextOp.Delete { target: c.id })
+                ops.push(TextOp.Delete { target: r.rga.chars[idx].id })
             }
             seen += 1u64
         }

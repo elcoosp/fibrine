@@ -180,9 +180,10 @@ priv fn fugue_insert_at(mut chars: Vec<FugueChar>, at: u64, c: FugueChar) {
     chars.push(c)
     let j: u64 = chars.len() - 1u64
     while j > at {
-        chars.swap(j, j - 1u64)
+        chars[j] = chars[j - 1u64]
         j -= 1u64
     }
+    chars[at] = c
 }
 
 /// Integrate one node. Idempotent: a node already present only propagates its tombstone.
@@ -197,28 +198,33 @@ priv fn fugue_insert_at(mut chars: Vec<FugueChar>, at: u64, c: FugueChar) {
 ///
 /// The precondition also requires that no existing node names `c.id` as an origin (otherwise
 /// adding `c` re-parents that node). Anything else falls back to the canonical rebuild.
-pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
+priv fn fugue_integrate_index(mut f: Fugue, c: FugueChar) -> Option<u64> {
     let n: u64 = f.chars.len()
-    let max_id: fibrine.core.OpId = if n > 0u64 { f.chars[0u64].id } else { c.id }
+    if n == 0u64 {
+        let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
+        f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: scalar_or_replacement(c.ch), deleted: dead })
+        return Option.Some(0u64)
+    }
+    let max_id: fibrine.core.OpId = f.chars[0u64].id
     let l_idx: Option<u64> = Option.None
     let r_idx: Option<u64> = Option.None
     let referenced: bool = false
     for i in 0..n {
-        let x: FugueChar = f.chars[i]
-        if x.id == c.id {
+        let xid: fibrine.core.OpId = f.chars[i].id
+        if xid == c.id {
             if c.deleted || fugue_has_tombstone(f.tombstones, c.id) { f.chars[i].deleted = true }
-            return
+            return Option.Some(i)
         }
-        if x.id > max_id { max_id = x.id }
+        if xid > max_id { max_id = xid }
         match c.left {
-            Option.Some(l) => if x.id == l { l_idx = Option.Some(i) },
+            Option.Some(l) => if xid == l { l_idx = Option.Some(i) },
             Option.None => (),
         }
         match c.right {
-            Option.Some(r) => if x.id == r { r_idx = Option.Some(i) },
+            Option.Some(r) => if xid == r { r_idx = Option.Some(i) },
             Option.None => (),
         }
-        if x.left == Option.Some(c.id) || x.right == Option.Some(c.id) { referenced = true }
+        if f.chars[i].left == Option.Some(c.id) || f.chars[i].right == Option.Some(c.id) { referenced = true }
     }
     let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
     let node: FugueChar = FugueChar { id: c.id, left: c.left, right: c.right, ch: scalar_or_replacement(c.ch), deleted: dead }
@@ -234,7 +240,7 @@ pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
         match at {
             Option.Some(pos) => {
                 fugue_insert_at(mut f.chars, pos, node)
-                return
+                return Option.Some(pos)
             },
             Option.None => (),
         }
@@ -243,6 +249,11 @@ pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
     nodes.push(node)
     let tombs: Vec<fibrine.core.OpId> = f.tombstones.clone()
     f.chars = fugue_canonical(mut nodes, tombs)
+    Option.None
+}
+
+pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
+    let _ = fugue_integrate_index(mut f, c)
 }
 
 /// Apply one operation.
@@ -272,8 +283,8 @@ pub fn Fugue.merge(a: Fugue, other: Fugue) -> Fugue {
 /// Number of visible characters.
 pub fn Fugue.len(f: Fugue) -> u64 {
     let n: u64 = 0u64
-    for c in f.chars {
-        if !c.deleted { n += 1u64 }
+    for i in 0..f.chars.len() {
+        if !f.chars[i].deleted { n += 1u64 }
     }
     n
 }
@@ -300,8 +311,8 @@ priv fn fugue_push_utf8(mut out: Vec<u8>, cp: u32) {
 /// The visible text.
 pub fn Fugue.text(f: Fugue) -> str {
     let bytes: Vec<u8> = []
-    for c in f.chars {
-        if !c.deleted { fugue_push_utf8(mut bytes, c.ch) }
+    for i in 0..f.chars.len() {
+        if !f.chars[i].deleted { fugue_push_utf8(mut bytes, f.chars[i].ch) }
     }
     std.text.from_utf8(bytes) ?? ""
 }
@@ -323,8 +334,8 @@ pub fn FugueReplica.new(agent: u32) -> FugueReplica {
 /// The visible character ids, left to right.
 pub fn FugueReplica.visible_ids(r: FugueReplica) -> Vec<fibrine.core.OpId> {
     let out: Vec<fibrine.core.OpId> = []
-    for c in r.fugue.chars {
-        if !c.deleted { out.push(c.id) }
+    for i in 0..r.fugue.chars.len() {
+        if !r.fugue.chars[i].deleted { out.push(r.fugue.chars[i].id) }
     }
     out
 }
@@ -332,28 +343,35 @@ pub fn FugueReplica.visible_ids(r: FugueReplica) -> Vec<fibrine.core.OpId> {
 /// Insert `text` at visible index `at`. Returns the operations to broadcast.
 pub fn FugueReplica.insert(mut r: FugueReplica, at: u64, text: str) -> Vec<FugueOp> {
     let ops: Vec<FugueOp> = []
-    let visible_n: u64 = FugueReplica.len(r)
-    let pos: u64 = if at > visible_n { visible_n } else { at }
-    let left_idx: Option<u64> = if pos > 0u64 { Option.Some(pos - 1u64) } else { Option.None }
-    let right_idx: Option<u64> = if pos < visible_n { Option.Some(pos) } else { Option.None }
     let left0: Option<fibrine.core.OpId> = Option.None
     let right0: Option<fibrine.core.OpId> = Option.None
+    let last_visible: Option<fibrine.core.OpId> = Option.None
     let seen: u64 = 0u64
-    for c in r.fugue.chars {
-        if !c.deleted {
-            if left_idx is Option.Some(li) && seen == li { left0 = Option.Some(c.id) }
-            if right_idx is Option.Some(ri) && seen == ri { right0 = Option.Some(c.id) }
+    for i in 0..r.fugue.chars.len() {
+        if !r.fugue.chars[i].deleted {
+            if at > 0u64 && seen == at - 1u64 { left0 = Option.Some(r.fugue.chars[i].id) }
+            if seen == at { right0 = Option.Some(r.fugue.chars[i].id) }
+            last_visible = Option.Some(r.fugue.chars[i].id)
             seen += 1u64
         }
     }
-    let prev: Option<fibrine.core.OpId> = left0
+    let visible_n: u64 = seen
+    let pos: u64 = if at > visible_n { visible_n } else { at }
+    let left_anchor: Option<fibrine.core.OpId> = if pos > 0u64 {
+        match left0 {
+            Option.Some(x) => Option.Some(x),
+            Option.None => last_visible,
+        }
+    } else { Option.None }
+    let right_anchor: Option<fibrine.core.OpId> = if pos < visible_n { right0 } else { Option.None }
+    let prev: Option<fibrine.core.OpId> = left_anchor
     let anchor: Option<u64> = Option.None
     for cp: u32 in text.chars() {
         r.clock = fibrine.core.Lamport.tick(mut r.clock)
         r.seq += 1u64
         let id: fibrine.core.OpId = fibrine.core.OpId.new(r.agent, r.clock.time, r.seq)
         let left: Option<fibrine.core.OpId> = prev
-        let right: Option<fibrine.core.OpId> = if prev == left0 { right0 } else { Option.None }
+        let right: Option<fibrine.core.OpId> = if prev == left_anchor { right_anchor } else { Option.None }
         ops.push(FugueOp.Insert { id: id, left: left, right: right, ch: cp })
         let node: FugueChar = FugueChar { id: id, left: left, right: right, ch: cp, deleted: false }
         match anchor {
@@ -363,14 +381,17 @@ pub fn FugueReplica.insert(mut r: FugueReplica, at: u64, text: str) -> Vec<Fugue
                 r.fugue.chars.push(node)
                 let j: u64 = r.fugue.chars.len() - 1u64
                 while j > a + 1u64 {
-                    r.fugue.chars.swap(j, j - 1u64)
+                    r.fugue.chars[j] = r.fugue.chars[j - 1u64]
                     j -= 1u64
                 }
+                r.fugue.chars[a + 1u64] = node
                 anchor = Option.Some(a + 1u64)
             },
             Option.None => {
-                Fugue.integrate(mut r.fugue, node)
-                anchor = fugue_index_of(r.fugue.chars, id)
+                match fugue_integrate_index(mut r.fugue, node) {
+                    Option.Some(i) => { anchor = Option.Some(i) },
+                    Option.None => { anchor = fugue_index_of(r.fugue.chars, id) },
+                }
             },
         }
         prev = Option.Some(id)
@@ -384,11 +405,10 @@ pub fn FugueReplica.delete(mut r: FugueReplica, at: u64, count: u64) -> Vec<Fugu
     let seen: u64 = 0u64
     let idx: u64 = 0u64
     while idx < r.fugue.chars.len() && ops.len() < count {
-        let c: FugueChar = r.fugue.chars[idx]
-        if !c.deleted {
+        if !r.fugue.chars[idx].deleted {
             if seen >= at {
                 r.fugue.chars[idx].deleted = true
-                ops.push(FugueOp.Delete { target: c.id })
+                ops.push(FugueOp.Delete { target: r.fugue.chars[idx].id })
             }
             seen += 1u64
         }
