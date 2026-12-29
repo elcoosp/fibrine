@@ -59,6 +59,16 @@ priv fn fwh_random(n: u64, salt: u64) -> Vec<u8> {
     out
 }
 
+/// Append one uleb varint to `b`.
+priv fn fwh_uleb(mut b: std.bytes.Bytes, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        b.push_byte((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    b.push_byte(v.to_u8())
+}
+
 /// A sync message header claiming `nclocks` clocks and `nops` operations.
 priv fn fwh_header(nclocks: u32, nops: u32) -> Vec<u8> {
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -66,9 +76,9 @@ priv fn fwh_header(nclocks: u32, nops: u32) -> Vec<u8> {
     b.push_byte(0x49u8)
     b.push_byte(0x42u8)
     b.push_byte(0x57u8)
-    b.push_byte(1u8)
-    b.push_u32_le(nclocks)
-    b.push_u32_le(nops)
+    b.push_byte(2u8)
+    fwh_uleb(mut b, nclocks.to_u64())
+    fwh_uleb(mut b, nops.to_u64())
     std.bytes.Bytes.into_vec(b)
 }
 
@@ -77,10 +87,11 @@ priv fn fwh_header(nclocks: u32, nops: u32) -> Vec<u8> {
 priv fn fwh_one_op_frame(plen: u32, payload: [u8]) -> Vec<u8> {
     let out: Vec<u8> = fwh_header(0u32, 1u32)
     let cols: std.bytes.Bytes = std.bytes.Bytes.new()
-    cols.push_u32_le(7u32)
-    cols.push_u64_le(11u64)
-    cols.push_u64_le(3u64)
-    cols.push_u32_le(plen)
+    fwh_uleb(mut cols, 7u64)
+    fwh_uleb(mut cols, 1u64)
+    fwh_uleb(mut cols, 3u64)
+    fwh_uleb(mut cols, 11u64)
+    fwh_uleb(mut cols, plen.to_u64())
     for x in std.bytes.Bytes.into_vec(cols) { out.push(x) }
     for x in payload { out.push(x) }
     out
@@ -104,11 +115,17 @@ test "wire hostile: empty, tiny and random buffers fail cleanly" (seed: u64) {
             zeros.push(0u8)
             ones.push(0xffu8)
         }
-        assert fwh_sync_status(zeros) == "truncated"
-        assert fwh_sync_status(ones) == "truncated"
+        if n < 5u64 {
+            assert fwh_sync_status(zeros) == "truncated"
+            assert fwh_sync_status(ones) == "truncated"
+        } else {
+            assert fwh_sync_status(zeros) == "tag"
+            assert fwh_sync_status(ones) == "tag"
+        }
         for k in 0..6u64 {
             let rnd: Vec<u8> = fwh_random(n, seed * 17u64 + k * 3u64 + n)
-            assert fwh_sync_status(rnd) == "truncated"
+            let rs: str = fwh_sync_status(rnd)
+            if n < 5u64 { assert rs == "truncated" } else { assert fwh_ok(rs) }
             let fs: str = fwh_fugue_status(rec, rnd)
             assert fwh_ok(fs)
             if fs == "ok" {
@@ -175,6 +192,96 @@ test "wire hostile: crafted payload lengths claiming large sizes fail cleanly" {
     let trailing: Vec<u8> = exact.clone()
     trailing.push(9u8)
     assert fwh_sync_status(trailing) == "trailing"
+}
+
+test "wire hostile: v2 varints, blocks and bounds reject malformed frames" {
+    // Bad magic and bad version are InvalidTag.
+    let bad_magic: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x58u8, 2u8, 0u8, 0u8]
+    assert fwh_sync_status(bad_magic) == "tag"
+    let bad_version: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 1u8, 0u8, 0u8]
+    assert fwh_sync_status(bad_version) == "tag"
+
+    // Non-minimal clock count, overflowing op count.
+    let non_min: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 0x80u8, 0x00u8, 0u8]
+    assert fwh_sync_status(non_min) == "overlong"
+    let overflow: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 0u8]
+    for _i in 0..9u64 { overflow.push(0xffu8) }
+    overflow.push(0x02u8)
+    assert fwh_sync_status(overflow) == "overlong"
+
+    // Non-minimal agent in an operation block.
+    let non_min_agent: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 0u8, 1u8, 0x87u8, 0x00u8, 1u8, 1u8, 1u8, 0u8]
+    assert fwh_sync_status(non_min_agent) == "overlong"
+
+    // Two blocks for the same or descending agent are not canonical.
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(0x46u8)
+    b.push_byte(0x49u8)
+    b.push_byte(0x42u8)
+    b.push_byte(0x57u8)
+    b.push_byte(2u8)
+    fwh_uleb(mut b, 0u64)
+    fwh_uleb(mut b, 2u64)
+    fwh_uleb(mut b, 5u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 0u64)
+    fwh_uleb(mut b, 4u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 1u64)
+    fwh_uleb(mut b, 0u64)
+    assert fwh_sync_status(std.bytes.Bytes.into_vec(b)) == "op"
+
+    // A zero-count block and a count past op_count are rejected.
+    let zero_block: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 0u8, 1u8, 7u8, 0u8]
+    assert fwh_sync_status(zero_block) == "op"
+    let too_many: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x57u8, 2u8, 0u8, 1u8, 7u8, 2u8]
+    assert fwh_sync_status(too_many) == "op"
+
+    // Agent ids past u32 max are out of range, both in clocks and in blocks.
+    let big_clock: std.bytes.Bytes = std.bytes.Bytes.new()
+    big_clock.push_byte(0x46u8)
+    big_clock.push_byte(0x49u8)
+    big_clock.push_byte(0x42u8)
+    big_clock.push_byte(0x57u8)
+    big_clock.push_byte(2u8)
+    fwh_uleb(mut big_clock, 1u64)
+    fwh_uleb(mut big_clock, 0u64)
+    fwh_uleb(mut big_clock, 4294967296u64)
+    fwh_uleb(mut big_clock, 7u64)
+    assert fwh_sync_status(std.bytes.Bytes.into_vec(big_clock)) == "op"
+    let big_agent: std.bytes.Bytes = std.bytes.Bytes.new()
+    big_agent.push_byte(0x46u8)
+    big_agent.push_byte(0x49u8)
+    big_agent.push_byte(0x42u8)
+    big_agent.push_byte(0x57u8)
+    big_agent.push_byte(2u8)
+    fwh_uleb(mut big_agent, 0u64)
+    fwh_uleb(mut big_agent, 1u64)
+    fwh_uleb(mut big_agent, 4294967296u64)
+    assert fwh_sync_status(std.bytes.Bytes.into_vec(big_agent)) == "op"
+
+    // A seq delta that overflows u64 is rejected.
+    let seq_over: std.bytes.Bytes = std.bytes.Bytes.new()
+    seq_over.push_byte(0x46u8)
+    seq_over.push_byte(0x49u8)
+    seq_over.push_byte(0x42u8)
+    seq_over.push_byte(0x57u8)
+    seq_over.push_byte(2u8)
+    fwh_uleb(mut seq_over, 0u64)
+    fwh_uleb(mut seq_over, 2u64)
+    fwh_uleb(mut seq_over, 7u64)
+    fwh_uleb(mut seq_over, 2u64)
+    fwh_uleb(mut seq_over, 18446744073709551615u64)
+    fwh_uleb(mut seq_over, 1u64)
+    assert fwh_sync_status(std.bytes.Bytes.into_vec(seq_over)) == "op"
+
+    // Cutting a complete one-op frame short fails Truncated.
+    let one: Vec<u8> = fwh_one_op_frame(0u32, [])
+    assert fwh_sync_status(one) == "ok"
+    assert fwh_sync_status(one.slice(0u64, one.len() - 1u64)) == "truncated"
 }
 
 test "wire hostile: Fugue frames reject bad tags, flags, truncation and trailing bytes" {

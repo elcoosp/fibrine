@@ -249,6 +249,12 @@ priv fn fzt_status(record_id: fibrine.core.OpId, bytes: [u8]) -> str {
     }
 }
 
+/// Whether two operation records are out of `(agent, seq)` order.
+priv fn fzw_after(a: OpRecord, b: OpRecord) -> bool {
+    if a.id.agent != b.id.agent { return a.id.agent > b.id.agent }
+    a.id.seq > b.id.seq
+}
+
 /// A random valid sync message.
 priv fn fzw_random_message(salt: u64) -> SyncMessage {
     let st: Vec<u64> = [fz_next(salt + 17u64)]
@@ -279,6 +285,13 @@ priv fn fzw_random_message(salt: u64) -> SyncMessage {
             payload.push((st[0] % 256u64).to_u8())
         }
         ops.push(OpRecord { id: fibrine.core.OpId.new(agent, time, seq), payload: payload })
+    }
+    for i in 1..ops.len() {
+        let j: u64 = i
+        while j > 0u64 && fzw_after(ops[j - 1u64], ops[j]) {
+            ops.swap(j, j - 1u64)
+            j -= 1u64
+        }
     }
     SyncMessage { from_state: StateVector { clocks: clocks }, ops: ops }
 }

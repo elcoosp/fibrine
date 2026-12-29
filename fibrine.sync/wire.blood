@@ -1,19 +1,22 @@
 /// fibrine.sync — wire framing for `SyncMessage`.
 ///
-/// Canonical little-endian layout:
+/// Canonical layout (unsigned LEB128 varints, one contiguous buffer):
 ///
 /// ```
-/// "FIBW" (4 bytes) | version u8 (1) | clock_count u32 | op_count u32
-/// clocks   : clock_count × (agent u32, seq u64)
-/// agents   : op_count × u32
-/// times    : op_count × u64
-/// seqs     : op_count × u64
-/// lengths  : op_count × u32
-/// payloads : op_count payload byte strings, back to back in operation order
+/// "FIBW" | version u8 (2) | clock_count uleb | op_count uleb
+/// clocks   : clock_count × (agent uleb u32, seq uleb)
+/// ops      : per agent, ascending by agent:
+///   agent  : uleb u32
+///   count  : uleb (records from this agent)
+///   seq    : first absolute uleb, then uleb deltas (ascending by construction)
+///   time   : first absolute uleb, then zigzag uleb deltas
+///   lengths: count × uleb payload length
+/// payloads : sum(lengths) bytes, in `(agent, seq)` order
 /// ```
 ///
-/// The state vector is encoded explicitly, in the order it appears in the message, so the encoding
-/// is canonical: `encode_sync_message(decode_sync_message(b)) == b` for every accepted `b`.
+/// The state vector is encoded explicitly, in the order it appears in the message; operations are
+/// emitted sorted by `(agent, seq)`, so the encoding is canonical:
+/// `encode_sync_message(decode_sync_message(b)) == b` for every accepted `b`.
 /// Decoding is fully bounds-checked: every read validates the remaining length first, counts and
 /// payload lengths are capped before any allocation, and trailing bytes are rejected.
 namespace fibrine.sync
@@ -33,22 +36,76 @@ pub enum WireError {
     Overlong
 }
 
-priv const WIRE_HEADER_LEN: u64 = 13u64
 priv const MAX_CLOCKS: u64 = 1024u64
 priv const MAX_MESSAGE_OPS: u64 = 4096u64
 priv const MAX_PAYLOAD: u64 = 1_048_576u64
-priv const CLOCK_BYTES: u64 = 12u64
-priv const OP_COLUMNS_BYTES: u64 = 24u64
 
-priv fn wr_u32(b: [u8], at: u64) -> u32 fails { WireError } {
-    if at > b.len() || b.len() - at < 4u64 { fail WireError.Truncated }
-    b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32) | (b[at + 2u64].to_u32() << 16u32) | (b[at + 3u64].to_u32() << 24u32)
+/// Append one unsigned LEB128 varint in its shortest form.
+priv fn wv_put_uleb(mut out: std.bytes.Bytes, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push_byte((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push_byte(v.to_u8())
 }
 
-priv fn wr_u64(b: [u8], at: u64) -> u64 fails { WireError } {
-    let lo: u64 = wr_u32(b, at)?.to_u64()
-    let hi: u64 = wr_u32(b, at + 4u64)?.to_u64()
-    lo | (hi << 32u64)
+/// Read one canonical unsigned LEB128 varint at `at`, returning `(value, next_offset)`. Rejects a
+/// truncated read, an overlong encoding and an overflow past 64 bits.
+priv fn wv_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { WireError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail WireError.Overlong }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail WireError.Overlong }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail WireError.Overlong }
+    }
+    fail WireError.Truncated
+}
+
+/// A read cursor over a frame: `next_uleb` advances it.
+@derive(Copy)
+priv struct WvCursor {
+    at: u64
+}
+
+priv fn wv_next_uleb(b: [u8], mut c: WvCursor) -> u64 fails { WireError } {
+    let (v, next) = wv_take_uleb(b, c.at)?
+    c.at = next
+    v
+}
+
+/// ZigZag-map the two's-complement bit pattern of a delta onto an unsigned value.
+@overflow(wrap)
+priv fn wv_zigzag(delta: u64) -> u64 {
+    let sign: u64 = delta >> 63u64
+    (delta << 1u64) ^ (0u64 - sign)
+}
+
+/// Invert `wv_zigzag` back to the two's-complement delta.
+@overflow(wrap)
+priv fn wv_unzigzag(z: u64) -> u64 {
+    let sign: u64 = z & 1u64
+    (z >> 1u64) ^ (0u64 - sign)
+}
+
+@overflow(wrap)
+priv fn wv_delta(from: u64, to: u64) -> u64 {
+    to - from
+}
+
+@overflow(wrap)
+priv fn wv_apply(base: u64, delta: u64) -> u64 {
+    base + delta
 }
 
 /// Encode a sync message in the canonical wire layout.
@@ -58,63 +115,125 @@ pub fn encode_sync_message(msg: SyncMessage) -> Vec<u8> {
     out.push_byte(0x49u8)
     out.push_byte(0x42u8)
     out.push_byte(0x57u8)
-    out.push_byte(1u8)
-    out.push_u32_le(msg.from_state.clocks.len().to_u32())
-    out.push_u32_le(msg.ops.len().to_u32())
+    out.push_byte(2u8)
+    wv_put_uleb(mut out, msg.from_state.clocks.len())
+    wv_put_uleb(mut out, msg.ops.len())
     for c in msg.from_state.clocks {
-        out.push_u32_le(c.agent)
-        out.push_u64_le(c.seq)
+        wv_put_uleb(mut out, c.agent.to_u64())
+        wv_put_uleb(mut out, c.seq)
     }
-    for r in msg.ops { out.push_u32_le(r.id.agent) }
-    for r in msg.ops { out.push_u64_le(r.id.time) }
-    for r in msg.ops { out.push_u64_le(r.id.seq) }
-    for r in msg.ops { out.push_u32_le(r.payload.len().to_u32()) }
-    for r in msg.ops { out.push_bytes(r.payload) }
+    let ops: Vec<OpRecord> = msg.ops.clone()
+    for i in 1..ops.len() {
+        let j: u64 = i
+        while j > 0u64 && wv_op_after(ops[j - 1u64], ops[j]) {
+            ops.swap(j, j - 1u64)
+            j -= 1u64
+        }
+    }
+    let at: u64 = 0u64
+    while at < ops.len() {
+        let agent: u32 = ops[at].id.agent
+        let start: u64 = at
+        while at < ops.len() && ops[at].id.agent == agent { at = at + 1u64 }
+        wv_put_uleb(mut out, agent.to_u64())
+        wv_put_uleb(mut out, at - start)
+        for i in start..at {
+            if i == start {
+                wv_put_uleb(mut out, ops[i].id.seq)
+            } else {
+                wv_put_uleb(mut out, ops[i].id.seq - ops[i - 1u64].id.seq)
+            }
+        }
+        for i in start..at {
+            if i == start {
+                wv_put_uleb(mut out, ops[i].id.time)
+            } else {
+                wv_put_uleb(mut out, wv_zigzag(wv_delta(ops[i - 1u64].id.time, ops[i].id.time)))
+            }
+        }
+        for i in start..at {
+            wv_put_uleb(mut out, ops[i].payload.len())
+        }
+    }
+    for r in ops {
+        for b in r.payload { out.push_byte(b) }
+    }
     std.bytes.Bytes.into_vec(out)
+}
+
+/// Whether two operation records are out of `(agent, seq)` order.
+priv fn wv_op_after(a: OpRecord, b: OpRecord) -> bool {
+    if a.id.agent != b.id.agent { return a.id.agent > b.id.agent }
+    a.id.seq > b.id.seq
 }
 
 /// Decode a sync message, rejecting malformed frames with a typed `WireError`.
 pub fn decode_sync_message(bytes: [u8]) -> SyncMessage fails { WireError } {
-    if bytes.len() < WIRE_HEADER_LEN { fail WireError.Truncated }
+    if bytes.len() < 5u64 { fail WireError.Truncated }
     if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x57u8 {
         fail WireError.InvalidTag
     }
-    if bytes[4] != 1u8 { fail WireError.InvalidTag }
-    let nclocks: u64 = wr_u32(bytes, 5u64)?.to_u64()
-    let nops: u64 = wr_u32(bytes, 9u64)?.to_u64()
+    if bytes[4] != 2u8 { fail WireError.InvalidTag }
+    let c: WvCursor = WvCursor { at: 5u64 }
+    let nclocks: u64 = wv_next_uleb(bytes, mut c)?
+    let nops: u64 = wv_next_uleb(bytes, mut c)?
     if nclocks > MAX_CLOCKS { fail WireError.InvalidOp }
     if nops > MAX_MESSAGE_OPS { fail WireError.InvalidOp }
-    if nclocks * CLOCK_BYTES > bytes.len() - WIRE_HEADER_LEN { fail WireError.Truncated }
 
     let clocks: Vec<AgentClock> = []
-    let at: u64 = WIRE_HEADER_LEN
     for _i in 0..nclocks {
-        let agent: u32 = wr_u32(bytes, at)?
-        let seq: u64 = wr_u64(bytes, at + 4u64)?
-        clocks.push(AgentClock { agent: agent, seq: seq })
-        at += CLOCK_BYTES
+        let agent: u64 = wv_next_uleb(bytes, mut c)?
+        if agent > 0xffff_ffffu64 { fail WireError.InvalidOp }
+        let seq: u64 = wv_next_uleb(bytes, mut c)?
+        clocks.push(AgentClock { agent: agent.to_u32(), seq: seq })
     }
 
-    if nops * OP_COLUMNS_BYTES > bytes.len() - at { fail WireError.Truncated }
-    let agents_at: u64 = at
-    let times_at: u64 = agents_at + nops * 4u64
-    let seqs_at: u64 = times_at + nops * 8u64
-    let lens_at: u64 = seqs_at + nops * 8u64
-    let payload_at: u64 = lens_at + nops * 4u64
+    let ids: Vec<fibrine.core.OpId> = []
+    let lens: Vec<u64> = []
+    let prev_agent: u64 = 0u64
+    let have_prev: bool = false
+    while ids.len() < nops {
+        let agent: u64 = wv_next_uleb(bytes, mut c)?
+        if agent > 0xffff_ffffu64 { fail WireError.InvalidOp }
+        if have_prev && agent <= prev_agent { fail WireError.InvalidOp }
+        let count: u64 = wv_next_uleb(bytes, mut c)?
+        if count == 0u64 || count > nops - ids.len() { fail WireError.InvalidOp }
+        let seqs: Vec<u64> = []
+        let s0: u64 = wv_next_uleb(bytes, mut c)?
+        seqs.push(s0)
+        for _i in 1..count {
+            let d: u64 = wv_next_uleb(bytes, mut c)?
+            let prev: u64 = seqs[seqs.len() - 1u64]
+            if d > 18446744073709551615u64 - prev { fail WireError.InvalidOp }
+            seqs.push(prev + d)
+        }
+        let times: Vec<u64> = []
+        let t0: u64 = wv_next_uleb(bytes, mut c)?
+        times.push(t0)
+        for _i in 1..count {
+            let d: u64 = wv_unzigzag(wv_next_uleb(bytes, mut c)?)
+            times.push(wv_apply(times[times.len() - 1u64], d))
+        }
+        for _i in 0..count {
+            lens.push(wv_next_uleb(bytes, mut c)?)
+        }
+        for i in 0..count {
+            ids.push(fibrine.core.OpId.new(agent.to_u32(), times[i], seqs[i]))
+        }
+        prev_agent = agent
+        have_prev = true
+    }
 
     let ops: Vec<OpRecord> = []
-    let cursor: u64 = payload_at
+    let cursor: u64 = c.at
     for i in 0..nops {
-        let agent: u32 = wr_u32(bytes, agents_at + i * 4u64)?
-        let time: u64 = wr_u64(bytes, times_at + i * 8u64)?
-        let seq: u64 = wr_u64(bytes, seqs_at + i * 8u64)?
-        let plen: u64 = wr_u32(bytes, lens_at + i * 4u64)?.to_u64()
+        let plen: u64 = lens[i]
         if plen > MAX_PAYLOAD { fail WireError.InvalidOp }
         if cursor > bytes.len() || plen > bytes.len() - cursor { fail WireError.Truncated }
         let payload: Vec<u8> = []
         for j in 0..plen { payload.push(bytes[cursor + j]) }
-        cursor += plen
-        ops.push(OpRecord { id: fibrine.core.OpId.new(agent, time, seq), payload: payload })
+        cursor = cursor + plen
+        ops.push(OpRecord { id: ids[i], payload: payload })
     }
     if cursor != bytes.len() { fail WireError.TrailingBytes }
     SyncMessage { from_state: StateVector { clocks: clocks }, ops: ops }
