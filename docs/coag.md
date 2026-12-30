@@ -2,7 +2,7 @@
 
 `fibrine.fuzz` drives [coag](https://github.com/elcoosp/coag), the campaign engine for Blood's
 property-testing stack, over the library's merge laws and codecs. The dependency is pinned at
-coag `v0.1.1` (`de60d4c096b4d5224091556265917881773c158a`) as a GitHub git dependency in
+coag `v0.2.1` (`29b4cf934f4919353815270153c313341fd7bd7a`) as a GitHub git dependency in
 `fibrine.fuzz/package.blood`; `package.lock` pins the fetched bytes. Nothing is vendored or
 local. Three direct deps (`coag.campaign`, `coag.corpus`, `coag.report`) plus one workspace
 `Grant` (`coag.campaign → coag.fit`, `.Fs`) are declared; `verify` is a direct dep because the

@@ -12,7 +12,7 @@ priv fn mk_log(salt: u64) -> fibrine.sync.OpLog {
 }
 
 test "clot: an op log round-trips through SQLite and stays canonical" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let log: fibrine.sync.OpLog = mk_log(1u64)
         save_log("doc-1", log)?
         let back: fibrine.sync.OpLog = load_log("doc-1")?
@@ -22,7 +22,7 @@ test "clot: an op log round-trips through SQLite and stays canonical" {
 }
 
 test "clot: two log keys are kept apart and an empty log replaces the previous rows" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         save_log("doc-1", mk_log(2u64))?
         save_log("doc-2", mk_log(3u64))?
         let first: fibrine.sync.OpLog = load_log("doc-1")?
@@ -37,14 +37,14 @@ test "clot: two log keys are kept apart and an empty log replaces the previous r
 }
 
 test "clot: loading an unknown key is an empty log" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let none: fibrine.sync.OpLog = load_log("missing")?
         assert none.ops.len() == 0u64
     }
 }
 
 test "clot: saving the same log twice is idempotent" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let log: fibrine.sync.OpLog = mk_log(4u64)
         save_log("doc-1", log)?
         save_log("doc-1", log)?
@@ -53,7 +53,7 @@ test "clot: saving the same log twice is idempotent" {
 }
 
 test "clot: a payload with all 256 byte values round-trips" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
         let payload: Vec<u8> = []
         for i in 0..256u64 { payload.push(i.to_u8()) }

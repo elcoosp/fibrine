@@ -14,8 +14,8 @@ Package {
         Dep { name: "fibrine.store" }
         Dep { name: "fibrine.richtext" }
         Dep { name: "verify", source: .Blood }
-        Dep { name: "coag.campaign", source: .Git { url: "https://github.com/elcoosp/coag", rev: "de60d4c096b4d5224091556265917881773c158a", path: "campaign" }, caps: [.Clock, .Env, .Fs, .Scheduler] }
-        Dep { name: "coag.corpus", source: .Git { url: "https://github.com/elcoosp/coag", rev: "de60d4c096b4d5224091556265917881773c158a", path: "corpus" }, caps: [.Fs] }
-        Dep { name: "coag.report", source: .Git { url: "https://github.com/elcoosp/coag", rev: "de60d4c096b4d5224091556265917881773c158a", path: "report" }, caps: [.Fs] }
+        Dep { name: "coag.campaign", source: .Git { url: "https://github.com/elcoosp/coag", rev: "29b4cf934f4919353815270153c313341fd7bd7a", path: "campaign" }, caps: [.Clock, .Env, .Fs, .Scheduler] }
+        Dep { name: "coag.corpus", source: .Git { url: "https://github.com/elcoosp/coag", rev: "29b4cf934f4919353815270153c313341fd7bd7a", path: "corpus" }, caps: [.Fs] }
+        Dep { name: "coag.report", source: .Git { url: "https://github.com/elcoosp/coag", rev: "29b4cf934f4919353815270153c313341fd7bd7a", path: "report" }, caps: [.Fs] }
     ]
 }

@@ -22,8 +22,8 @@ jobs:
           persist-credentials: false
       - name: Install Blood
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
-          sh install.sh --version 0.0.26
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh install.sh --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Verify Blood version
         run: |
@@ -48,8 +48,8 @@ jobs:
           persist-credentials: false
       - name: Install Blood
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
-          sh install.sh --version 0.0.26
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh install.sh --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Verify Blood version
         run: |
@@ -70,8 +70,8 @@ jobs:
           persist-credentials: false
       - name: Install Blood
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh
-          sh install.sh --version 0.0.26
+          curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
+          sh install.sh --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch packages
         run: blood pkg fetch
@@ -80,7 +80,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lld
           wasm-ld --version
-      # Blood 0.0.26 needs a wasm-ld able to read its LLVM 23 bitcode
+      # Blood 0.0.28 needs a wasm-ld able to read its LLVM 23 bitcode
       # (fibrine.wasm/build_notes.md built with Homebrew LLD 23.1.8).
       # If the Ubuntu runner's stock lld is older, the expected failure mode is
       # blood reporting "no compatible ld.lld is available for this link" or

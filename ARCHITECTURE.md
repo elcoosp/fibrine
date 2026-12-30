@@ -4,7 +4,7 @@ version: "1.0.0"
 status: "active"
 license: "MIT OR Apache-2.0"
 language: "blood"
-toolchain: "0.0.26"
+toolchain: "0.0.28"
 ---
 
 # fibrine — architecture

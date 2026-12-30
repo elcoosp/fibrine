@@ -23,9 +23,9 @@ Lock {
     LockedDep {
       name: "coag.campaign"
       url: "https://github.com/elcoosp/coag"
-      version: "0.1.0"
-      commit: "de60d4c096b4d5224091556265917881773c158a"
-      hash: "blake3:786635adb7aba32867e9f6c200ef648dd4b4b4e75eba7bd6b8c776934d43096f"
+      version: "0.2.0"
+      commit: "29b4cf934f4919353815270153c313341fd7bd7a"
+      hash: "blake3:c1cb2a8c9a268b4480ace5c18596c21e035f4d8e833acaef26eaebe3bb6a661e"
       path: "campaign"
       deps: ["coag.corpus", "coag.cov", "coag.fit", "coag.report", "verify"]
       caps: [.Clock, .Env, .Fs, .Scheduler]
@@ -33,27 +33,28 @@ Lock {
     LockedDep {
       name: "coag.corpus"
       url: "https://github.com/elcoosp/coag"
-      version: "0.1.0"
-      commit: "de60d4c096b4d5224091556265917881773c158a"
-      hash: "blake3:b3f72dece25d2de3075bd07361e830d0e0ffb29d0ffd7f0f82ca970b1783e8df"
+      version: "0.2.0"
+      commit: "29b4cf934f4919353815270153c313341fd7bd7a"
+      hash: "blake3:15aadfe4b1081134f2cbfa3855d3dd90a5d6d45c716d3e3f8919bbd171f3b0ac"
       path: "corpus"
       caps: [.Fs]
     }
     LockedDep {
       name: "coag.cov"
       url: "https://github.com/elcoosp/coag"
-      version: "0.1.0"
-      commit: "de60d4c096b4d5224091556265917881773c158a"
-      hash: "blake3:657a08b45a469c955c5810259aad4889e632393c2356b59083738eb8d050f2cd"
+      version: "0.2.0"
+      commit: "29b4cf934f4919353815270153c313341fd7bd7a"
+      hash: "blake3:c075a5dac4824a54add097f23e1f8cc7d1bdcef9bb83d92614a263f33c8c32d3"
       path: "cov"
-      deps: ["verify"]
+      deps: ["coag.corpus", "verify"]
+      caps: [.Fs]
     }
     LockedDep {
       name: "coag.fit"
       url: "https://github.com/elcoosp/coag"
-      version: "0.1.0"
-      commit: "de60d4c096b4d5224091556265917881773c158a"
-      hash: "blake3:7b1e67ac69e6b251b0b12413630cf6e6ad80b1ecbb26a00b8517d386494c4761"
+      version: "0.2.0"
+      commit: "29b4cf934f4919353815270153c313341fd7bd7a"
+      hash: "blake3:ce02601364fda126aa3682cb08305d488c5d5802b2f57ff8dd155b91a6167cfd"
       path: "fit"
       deps: ["coag.corpus", "coag.cov"]
       caps: [.Fs]
@@ -61,9 +62,9 @@ Lock {
     LockedDep {
       name: "coag.report"
       url: "https://github.com/elcoosp/coag"
-      version: "0.1.0"
-      commit: "de60d4c096b4d5224091556265917881773c158a"
-      hash: "blake3:4d0d300c775bcbb00e5aec0ba98bfa7ae32d0e53964a0df9d18db7a9c6c633e8"
+      version: "0.2.0"
+      commit: "29b4cf934f4919353815270153c313341fd7bd7a"
+      hash: "blake3:9c1e26be0bf5ea713915fb64985145a88aa2ee5914d6dc675c8b8080d3f78a56"
       path: "report"
       caps: [.Fs]
     }

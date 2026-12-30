@@ -1,7 +1,7 @@
 ---
 version: "0.1.0"
 updated: "2026-12-28"
-toolchain: "0.0.26"
+toolchain: "0.0.28"
 ---
 
 # fibrine — status (ratchet)
@@ -123,3 +123,4 @@ root cause is fixed and the proof re-runs.
 - 2026-12-29 — wave F: `fibrine.verify/wire_roundtrip_tests.blood` (256-trial round-trip + canonical properties for FIBW v2 and both payload codecs, 2 bounded Proof.Proved models, 2 mutation gates). Gates: check ok, lint 0, `blood test` **246 passed**, proofs 9/9, fuzz gate clean.
 - 2026-12-29 — codec hardening after blind review (6 high + 1 medium + 1 low defects caught before landing): overflow-safe time deltas with a `u64::MAX` escape, checked seq/count arithmetic, sorted-clock and scalar-code-point strictness in the wire codecs; 7 regression tests. Gates: check ok, lint 0, `blood test` **256 passed**, proofs 9/9, fuzz gate 6×2048 failures=0.
 - 2026-12-29 — wave H: text insert fast path (fused integrate scans, index loops, right-shifts, Fugue landing index); blind review clean. Gates: check ok, lint 0, `blood test` **256 passed**, proofs 9/9, fuzz gate clean. Author's harness at load 17: Fugue 6.15 → 3.48 ms, RGA mixed 2.13 → 1.55 ms; quiet re-capture requested.
+- 2026-12-30 — toolchain 0.0.28: `blood rewrite` changed only `workspace.blood`; by hand: `Grant` now needs a `source` (coag.campaign→coag.fit `.Git{path: fit}`, new coag.campaign→coag.cov `.Git{path: cov}`, sql.sqlite→bsqlite `.Blood` + `.Random`), `fibrine.clot` tests provide `std.sys.Random.Fixed` (sql.sqlite.Memory needs it), coag bumped to v0.2.1 (0.0.28-compatible `fit_end`). Gates: `blood check` ok, `blood lint` 0 findings, `blood test` **256 passed**, proofs 9/9, fuzz gate 6×2048 failures=0, demo30 converged.

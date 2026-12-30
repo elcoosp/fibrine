@@ -4,6 +4,12 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Toolchain pin raised to Blood 0.0.28 (`blood rewrite --to 0.0.28` changed only `workspace.blood`).
+  By hand: workspace `Grant`s now carry a `source` (coag.campaign → coag.fit `.Git{path: fit}`,
+  coag.campaign → coag.cov `.Git{path: cov}`, sql.sqlite → bsqlite `.Blood` with `.Random`),
+  `fibrine.clot` tests provide `std.sys.Random.Fixed`, and coag is bumped to v0.2.1 for the
+  0.0.28 `fit_end` ownership rule.
+
 - `fibrine.sync` compact text payload codec v2: `encode_fugue_op`/`decode_fugue_op` and the new
   `encode_text_op`/`decode_text_op` take the record `OpId` as context and stop repeating it in the
   payload; inner ids are `(agent uleb, time ZigZag delta uleb, seq ZigZag delta uleb)` and `ch` is
