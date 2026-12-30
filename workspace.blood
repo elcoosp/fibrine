@@ -3,8 +3,8 @@
 Workspace {
     toolchain: "0.0.26"
     grants: [
-        Grant { via: ["coag.campaign", "coag.fit"], caps: [.Fs] }
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["coag.campaign", "coag.fit"], source: .Git { url: "https://github.com/elcoosp/coag", path: "fit" }, caps: [.Fs] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     members: ["examples/demo30", "fibrine.clot", "fibrine.fuzz", "fibrine.core", "fibrine.text", "fibrine.doc", "fibrine.sync", "fibrine.undo", "fibrine.store", "fibrine.persist", "fibrine.verify", "fibrine.obs", "examples/quickstart", "examples/collab-doc", "fibrine.richtext", "fibrine.wasm"]
 }
