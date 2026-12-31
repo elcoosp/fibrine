@@ -296,7 +296,7 @@ test "undo fuzz: rga random local edits, remote merges, undos and redos stay con
                         fibrine.text.TextOp.Delete { target } => {
                             ids.push(target)
                             fzc_set(mut cells, target, false, false)
-                            fzc_set(mut rcells, target, false, true)
+                            fzc_set(mut rcells, target, false, false)
                         },
                         _ => (),
                     }
@@ -409,7 +409,7 @@ test "undo fuzz: fugue random local edits, remote merges, undos and redos stay c
                         fibrine.text.FugueOp.Delete { target } => {
                             ids.push(target)
                             fzc_set(mut cells, target, false, false)
-                            fzc_set(mut rcells, target, false, true)
+                            fzc_set(mut rcells, target, false, false)
                         },
                         _ => (),
                     }
