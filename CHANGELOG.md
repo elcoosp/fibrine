@@ -4,6 +4,13 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Canonical tombstones in `fibrine.text` (`Rga` / `Fugue`): `tombstones` now contains only ids
+  deleted before their node arrived. A delete for a node the replica holds just marks the node
+  `deleted = true`; a node arriving with a pending tombstone is born dead and the tombstone is
+  dropped; `merge` filters tombstones for present nodes. Undo/redo (`fibrine.undo`) was retargeted
+  to the same rule (restore drops a tombstone, redo marks dead without adding one). Local delete
+  and remote replay now reach byte-identical states, fixing the FIBS snapshot parity gap noted by
+  the wave-H blind review.
 - Toolchain pin raised to Blood 0.0.28 (`blood rewrite --to 0.0.28` changed only `workspace.blood`).
   By hand: workspace `Grant`s now carry a `source` (coag.campaign → coag.fit `.Git{path: fit}`,
   coag.campaign → coag.cov `.Git{path: cov}`, sql.sqlite → bsqlite `.Blood` with `.Random`),

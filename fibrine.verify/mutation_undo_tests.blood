@@ -1,10 +1,10 @@
 /// fibrine.verify — coverage for the UndoStack invariants: undo/redo round-trip and canonical
 /// tombstone cleanup on both sequence kinds (RGA `TextReplica`, Fugue `FugueReplica`).
 ///
-/// A restored character must leave the sequence's sorted tombstone list (a stale tombstone would
-/// resurrect the delete on the next merge), and a re-tombstoned character must re-enter it sorted
-/// and deduplicated. The canonical-state predicate `merge(s, s) == s` catches a stale tombstone,
-/// as the negative control at the end shows.
+/// A present node is never tombstoned: undo/redo only flips its deleted flag, and the tombstone
+/// list stays sorted and deduplicated (in practice empty here, since every delete targets a node
+/// the replica holds). The canonical-state predicate `merge(s, s) == s` catches a stale tombstone
+/// attached to a present node, as the negative control at the end shows.
 namespace fibrine.verify
 
 priv fn undo_tombstones_canonical(tombs: [fibrine.core.OpId]) -> bool {
@@ -27,7 +27,7 @@ priv fn fugue_undo_state_ok(r: fibrine.text.FugueReplica) -> bool {
         && fibrine.text.Fugue.merge(fibrine.text.Fugue.duplicate(r.fugue), fibrine.text.Fugue.duplicate(r.fugue)) == r.fugue
 }
 
-test "undo invariants: RGA restore drops the tombstone and redo re-adds it sorted" {
+test "undo invariants: RGA restore and redo never tombstone a present node" {
     let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
     let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
     let _ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "abcde")
@@ -46,7 +46,7 @@ test "undo invariants: RGA restore drops the tombstone and redo re-adds it sorte
     let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo(mut s, mut r)
     assert fibrine.text.TextReplica.text(r) == "ade"
     for id in ids {
-        assert r.rga.tombstones.contains(id)
+        assert !r.rga.tombstones.contains(id)
     }
     assert rga_undo_state_ok(r)
 }
@@ -85,7 +85,7 @@ test "undo invariants: a new edit clears the redo stack and reaches one undo rou
     assert rga_undo_state_ok(r)
 }
 
-test "undo invariants: Fugue restore drops the tombstone and redo re-adds it sorted" {
+test "undo invariants: Fugue restore and redo never tombstone a present node" {
     let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
     let s: fibrine.undo.UndoStack = fibrine.undo.UndoStack.new()
     let _ins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, 0u64, "abcde")
@@ -104,7 +104,7 @@ test "undo invariants: Fugue restore drops the tombstone and redo re-adds it sor
     let _rd: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.redo_fugue(mut s, mut r)
     assert fibrine.text.FugueReplica.text(r) == "ade"
     for id in ids {
-        assert r.fugue.tombstones.contains(id)
+        assert !r.fugue.tombstones.contains(id)
     }
     assert fugue_undo_state_ok(r)
 }
@@ -241,11 +241,14 @@ test "undo invariants: a stale tombstone after restore is caught by the canonica
         match op { fibrine.text.TextOp.Delete { target } => target_id = Option.Some(target), _ => () }
     }
     let tid: fibrine.core.OpId = target_id ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
-    assert r.rga.tombstones.contains(tid)
-    // Simulate the bug: the char is restored but the tombstone is left behind.
+    assert !r.rga.tombstones.contains(tid)
+    // Restore the char, then simulate the old bug: a stale tombstone is left behind for a present node.
     for i in 0..r.rga.chars.len() {
         if r.rga.chars[i].id == tid { r.rga.chars[i].deleted = false }
     }
+    r.rga.tombstones.push(tid)
+    r.rga.tombstones.sort()
+    assert r.rga.tombstones.contains(tid)
     let healed: fibrine.text.Rga = fibrine.text.Rga.merge(
         fibrine.text.Rga.duplicate(r.rga), fibrine.text.Rga.duplicate(r.rga))
     assert healed != r.rga

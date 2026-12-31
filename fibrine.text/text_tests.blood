@@ -73,7 +73,37 @@ test "rga: a delete delivered before its insert still tombstones the character" 
     let del: Vec<TextOp> = TextReplica.delete(mut a, 0u64, 1u64)
     let b: TextReplica = TextReplica.new(2u32)
     TextReplica.apply(mut b, del)
+    assert b.rga.tombstones.len() == 1u64
     TextReplica.apply(mut b, ops)
+    assert b.rga.tombstones.len() == 0u64
     assert TextReplica.text(a) == "i"
     assert TextReplica.text(b) == TextReplica.text(a)
+    assert a.rga == b.rga
+}
+
+test "rga: local delete and remote replay reach the same canonical state" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let b: TextReplica = TextReplica.new(2u32)
+    let ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "abcde")
+    TextReplica.apply(mut b, ops)
+    let dels: Vec<TextOp> = TextReplica.delete(mut a, 1u64, 2u64)
+    TextReplica.apply(mut b, dels)
+    assert a.rga == b.rga
+    assert a.rga.tombstones == b.rga.tombstones
+    assert a.rga.tombstones.len() == 0u64
+    let m: Rga = Rga.merge(Rga.duplicate(a.rga), Rga.duplicate(a.rga))
+    assert m == a.rga
+}
+
+test "rga: a node whose id is tombstoned is born dead and clears the tombstone" {
+    let r: Rga = Rga.new()
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    Rga.apply(mut r, TextOp.Delete { target: id })
+    assert r.tombstones.contains(id)
+    assert r.tombstones.len() == 1u64
+    Rga.integrate(mut r, RgaChar { id: id, origin: Option.None, ch: 97u32, deleted: false })
+    assert r.tombstones.len() == 0u64
+    assert r.chars[0u64].deleted
+    let m: Rga = Rga.merge(Rga.duplicate(r), Rga.duplicate(r))
+    assert m == r
 }

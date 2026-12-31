@@ -5,9 +5,9 @@
 /// (`deleted = false`). Remote edits are never touched, so undo stays local-aware.
 ///
 /// Both sequence kinds are supported: RGA (`undo`/`redo` on a `TextReplica`) and Fugue
-/// (`undo_fugue`/`redo_fugue` on a `FugueReplica`). Restoring a character also drops its id from
-/// the sequence's sorted tombstone list, so a stale tombstone can never resurrect the delete after
-/// a later merge; re-tombstoning re-inserts the id keeping the list sorted and deduplicated.
+/// (`undo_fugue`/`redo_fugue` on a `FugueReplica`). Restoring a character marks it alive and drops
+/// any tombstone for its id; redoing a delete marks it dead again. A present node is never
+/// tombstoned, so a tombstone list only ever holds ids deleted before their node arrived.
 namespace fibrine.undo
 
 /// One undoable local edit.
@@ -62,31 +62,34 @@ priv fn drop_tombstone(mut tombs: Vec<fibrine.core.OpId>, id: fibrine.core.OpId)
     tombs = kept
 }
 
-/// Set the tombstone flag of `id` on an RGA replica, keeping tombstones canonical.
+/// Set the deleted flag of `id` on an RGA replica, keeping tombstones canonical: a present node
+/// never carries a tombstone, and an absent node deleted out of order keeps one.
 priv fn set_deleted(mut r: fibrine.text.TextReplica, id: fibrine.core.OpId, deleted: bool) {
+    let present: bool = false
     for i in 0..r.rga.chars.len() {
         if r.rga.chars[i].id == id {
             r.rga.chars[i].deleted = deleted
+            present = true
         }
     }
-    if deleted {
+    drop_tombstone(mut r.rga.tombstones, id)
+    if deleted && !present {
         add_tombstone(mut r.rga.tombstones, id)
-    } else {
-        drop_tombstone(mut r.rga.tombstones, id)
     }
 }
 
-/// Set the tombstone flag of `id` on a Fugue replica, keeping tombstones canonical.
+/// Set the deleted flag of `id` on a Fugue replica, keeping tombstones canonical.
 priv fn set_deleted_fugue(mut r: fibrine.text.FugueReplica, id: fibrine.core.OpId, deleted: bool) {
+    let present: bool = false
     for i in 0..r.fugue.chars.len() {
         if r.fugue.chars[i].id == id {
             r.fugue.chars[i].deleted = deleted
+            present = true
         }
     }
-    if deleted {
+    drop_tombstone(mut r.fugue.tombstones, id)
+    if deleted && !present {
         add_tombstone(mut r.fugue.tombstones, id)
-    } else {
-        drop_tombstone(mut r.fugue.tombstones, id)
     }
 }
 

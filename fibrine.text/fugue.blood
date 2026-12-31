@@ -74,6 +74,33 @@ priv fn fugue_add_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.
     }
 }
 
+/// Remove every occurrence of `id` from a tombstone list, preserving sorted order.
+priv fn fugue_drop_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.core.OpId) {
+    let kept: Vec<fibrine.core.OpId> = []
+    for t in tombstones.clone() {
+        if t != id { kept.push(t) }
+    }
+    tombstones = kept
+}
+
+/// Tombstones that stay in the canonical shape: sorted, deduplicated, and only for ids absent
+/// from the node set.
+priv fn fugue_clean_tombstones(nodes: [FugueChar], tombstones: [fibrine.core.OpId]) -> Vec<fibrine.core.OpId> {
+    if tombstones.len() == 0u64 { return Vec.new<fibrine.core.OpId>() }
+    let sorted: Vec<fibrine.core.OpId> = []
+    for t in tombstones { sorted.push(t) }
+    sorted.sort()
+    let out: Vec<fibrine.core.OpId> = []
+    for t in sorted {
+        let present: bool = match fugue_index_of(nodes, t) {
+            Option.Some(_) => true,
+            Option.None => false,
+        }
+        if !present && (out.len() == 0u64 || out[out.len() - 1u64] != t) { out.push(t) }
+    }
+    out
+}
+
 priv fn fugue_index_of(nodes: [FugueChar], id: fibrine.core.OpId) -> Option<u64> {
     for i in 0..nodes.len() {
         if nodes[i].id == id { return Option.Some(i) }
@@ -109,8 +136,10 @@ priv fn fugue_canonical(mut nodes: Vec<FugueChar>, tombstones: [fibrine.core.OpI
             uniq.push(c)
         }
     }
-    for i in 0..uniq.len() {
-        if fugue_has_tombstone(tombstones, uniq[i].id) { uniq[i].deleted = true }
+    if tombstones.len() > 0u64 {
+        for i in 0..uniq.len() {
+            if fugue_has_tombstone(tombstones, uniq[i].id) { uniq[i].deleted = true }
+        }
     }
     let n: u64 = uniq.len()
     let roots: Vec<u64> = []
@@ -199,9 +228,11 @@ priv fn fugue_insert_at(mut chars: Vec<FugueChar>, at: u64, c: FugueChar) {
 /// The precondition also requires that no existing node names `c.id` as an origin (otherwise
 /// adding `c` re-parents that node). Anything else falls back to the canonical rebuild.
 priv fn fugue_integrate_index(mut f: Fugue, c: FugueChar) -> Option<u64> {
+    let had_tomb: bool = fugue_has_tombstone(f.tombstones, c.id)
+    if had_tomb { fugue_drop_tombstone(mut f.tombstones, c.id) }
     let n: u64 = f.chars.len()
     if n == 0u64 {
-        let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
+        let dead: bool = c.deleted || had_tomb
         f.chars.push(FugueChar { id: c.id, left: c.left, right: c.right, ch: scalar_or_replacement(c.ch), deleted: dead })
         return Option.Some(0u64)
     }
@@ -212,7 +243,7 @@ priv fn fugue_integrate_index(mut f: Fugue, c: FugueChar) -> Option<u64> {
     for i in 0..n {
         let xid: fibrine.core.OpId = f.chars[i].id
         if xid == c.id {
-            if c.deleted || fugue_has_tombstone(f.tombstones, c.id) { f.chars[i].deleted = true }
+            if c.deleted || had_tomb { f.chars[i].deleted = true }
             return Option.Some(i)
         }
         if xid > max_id { max_id = xid }
@@ -226,7 +257,7 @@ priv fn fugue_integrate_index(mut f: Fugue, c: FugueChar) -> Option<u64> {
         }
         if f.chars[i].left == Option.Some(c.id) || f.chars[i].right == Option.Some(c.id) { referenced = true }
     }
-    let dead: bool = c.deleted || fugue_has_tombstone(f.tombstones, c.id)
+    let dead: bool = c.deleted || had_tomb
     let node: FugueChar = FugueChar { id: c.id, left: c.left, right: c.right, ch: scalar_or_replacement(c.ch), deleted: dead }
     if c.id > max_id && !referenced {
         let at: Option<u64> = Option.None
@@ -262,10 +293,12 @@ pub fn Fugue.apply(mut f: Fugue, op: FugueOp) {
         FugueOp.Insert { id, left, right, ch } => Fugue.integrate(mut f, FugueChar { id: id, left: left, right: right, ch: ch, deleted: false }),
         FugueOp.Delete { target } => {
             match fugue_index_of(f.chars, target) {
-                Option.Some(i) => { f.chars[i].deleted = true },
-                Option.None => (),
+                Option.Some(i) => {
+                    f.chars[i].deleted = true
+                    if f.tombstones.len() > 0u64 { fugue_drop_tombstone(mut f.tombstones, target) }
+                },
+                Option.None => fugue_add_tombstone(mut f.tombstones, target),
             }
-            fugue_add_tombstone(mut f.tombstones, target)
         },
     }
 }
@@ -277,7 +310,13 @@ pub fn Fugue.merge(a: Fugue, other: Fugue) -> Fugue {
     let tombs: Vec<fibrine.core.OpId> = []
     for t in a.tombstones { fugue_add_tombstone(mut tombs, t) }
     for t in other.tombstones { fugue_add_tombstone(mut tombs, t) }
-    Fugue { chars: fugue_canonical(mut nodes, tombs), tombstones: tombs }
+    let ordered: Vec<FugueChar> = fugue_canonical(mut nodes, tombs)
+    let kept: Vec<fibrine.core.OpId> = if tombs.len() == 0u64 {
+        tombs
+    } else {
+        fugue_clean_tombstones(ordered, tombs)
+    }
+    Fugue { chars: ordered, tombstones: kept }
 }
 
 /// Number of visible characters.

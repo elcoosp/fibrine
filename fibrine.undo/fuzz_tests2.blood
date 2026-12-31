@@ -45,7 +45,7 @@ priv fn fu2_set(mut cells: Vec<Fu2Cell>, id: fibrine.core.OpId, live: bool, tomb
     cells.push(Fu2Cell { id: id, live: live, tomb: tomb })
 }
 
-/// Oracle merge: flags fold with OR (`live` with AND), tombstones with union.
+/// Oracle merge: flags fold with OR (`live` with AND); tombstones are only for absent nodes.
 priv fn fu2_merge(mut cells: Vec<Fu2Cell>, other: [Fu2Cell]) {
     for o in other {
         let idx: Option<u64> = Option.None
@@ -165,7 +165,7 @@ test "undo fuzz2: undo of a local delete after a remote merge keeps remote edits
     let redone: Vec<fibrine.core.OpId> = UndoStack.redo_fugue(mut s, mut rep)
     assert redone.len() == 3u64
     assert fibrine.text.FugueReplica.len(rep) == 3u64
-    assert rep.fugue.tombstones.len() == 3u64
+    assert rep.fugue.tombstones.len() == 0u64
 }
 
 test "undo fuzz2: a new edit after undo clears redo" {
@@ -302,7 +302,7 @@ test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (
                 mut rep, fibrine.text.Fugue.duplicate(rem.fugue))
             fu2_merge(mut cells, rcells)
         } else if kind == 6u64 {
-            // Reverse merge: the remote replica absorbs local state (including undo tombstones).
+            // Reverse merge: the remote replica absorbs local state.
             fibrine.text.FugueReplica.merge_from(
                 mut rem, fibrine.text.Fugue.duplicate(rep.fugue))
             fu2_merge(mut rcells, cells)
@@ -314,7 +314,7 @@ test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (
             let popped: Option<UndoGroup> = fu2_pop(mut my_undo)
             match popped {
                 Option.Some(g) => {
-                    for id in g.inserts { fu2_set(mut cells, id, false, true) }
+                    for id in g.inserts { fu2_set(mut cells, id, false, false) }
                     for id in g.deletes { fu2_set(mut cells, id, true, false) }
                     my_redo.push(g)
                 },
@@ -335,7 +335,7 @@ test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (
             match popped {
                 Option.Some(g) => {
                     for id in g.inserts { fu2_set(mut cells, id, true, false) }
-                    for id in g.deletes { fu2_set(mut cells, id, false, true) }
+                    for id in g.deletes { fu2_set(mut cells, id, false, false) }
                     my_undo.push(g)
                 },
                 Option.None => (),

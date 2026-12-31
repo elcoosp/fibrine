@@ -41,20 +41,20 @@ priv fn rga_tombstones_sorted(tombs: [fibrine.core.OpId]) -> bool {
     true
 }
 
-test "undo: restore removes the tombstone and redo re-tombstones canonically" {
+test "undo: restore clears the delete and redo marks dead without a tombstone" {
     let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
     let s: UndoStack = UndoStack.new()
     let _ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "abc")
     let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 1u64, 1u64)
     UndoStack.record_rga_delete(mut s, dels)
-    // The same delete arrives as a remote op: it records a tombstone.
+    // The same delete arrives as a remote op for a node the replica holds: no tombstone.
     fibrine.text.TextReplica.apply(mut r, dels)
     let bid: Option<fibrine.core.OpId> = Option.None
     for op in dels {
         match op { fibrine.text.TextOp.Delete { target } => bid = Option.Some(target), _ => () }
     }
     let bid_v: fibrine.core.OpId = bid ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
-    assert r.rga.tombstones.contains(bid_v)
+    assert !r.rga.tombstones.contains(bid_v)
     let _t: Vec<fibrine.core.OpId> = UndoStack.undo(mut s, mut r)
     assert fibrine.text.TextReplica.text(r) == "abc"
     assert !r.rga.tombstones.contains(bid_v)
@@ -64,7 +64,7 @@ test "undo: restore removes the tombstone and redo re-tombstones canonically" {
     assert m == r.rga
     let _t2: Vec<fibrine.core.OpId> = UndoStack.redo(mut s, mut r)
     assert fibrine.text.TextReplica.text(r) == "ac"
-    assert r.rga.tombstones.contains(bid_v)
+    assert !r.rga.tombstones.contains(bid_v)
     assert rga_tombstones_sorted(r.rga.tombstones)
     let m2: fibrine.text.Rga = fibrine.text.Rga.merge(
         fibrine.text.Rga.duplicate(r.rga), fibrine.text.Rga.duplicate(r.rga))

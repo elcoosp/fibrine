@@ -197,7 +197,39 @@ test "fugue: a delete delivered before its insert still tombstones the character
     let del: Vec<FugueOp> = FugueReplica.delete(mut a, 0u64, 1u64)
     let b: FugueReplica = FugueReplica.new(2u32)
     FugueReplica.apply(mut b, del)
+    assert b.fugue.tombstones.len() == 1u64
     FugueReplica.apply(mut b, ops)
+    assert b.fugue.tombstones.len() == 0u64
     assert FugueReplica.text(a) == "i"
     assert FugueReplica.text(b) == FugueReplica.text(a)
+    assert a.fugue == b.fugue
+}
+
+test "fugue: local delete and remote replay reach the same canonical state" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let b: FugueReplica = FugueReplica.new(2u32)
+    let ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abcde")
+    FugueReplica.apply(mut b, ops)
+    let dels: Vec<FugueOp> = FugueReplica.delete(mut a, 1u64, 2u64)
+    FugueReplica.apply(mut b, dels)
+    assert a.fugue == b.fugue
+    assert a.fugue.tombstones == b.fugue.tombstones
+    assert a.fugue.tombstones.len() == 0u64
+    let m: Fugue = Fugue.merge(Fugue.duplicate(a.fugue), Fugue.duplicate(a.fugue))
+    assert m == a.fugue
+}
+
+test "fugue: a node whose id is tombstoned is born dead and clears the tombstone" {
+    let f: Fugue = Fugue.new()
+    let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
+    Fugue.apply(mut f, FugueOp.Delete { target: id })
+    assert f.tombstones.contains(id)
+    assert f.tombstones.len() == 1u64
+    Fugue.integrate(mut f, FugueChar {
+        id: id, left: Option.None, right: Option.None, ch: 97u32, deleted: false,
+    })
+    assert f.tombstones.len() == 0u64
+    assert f.chars[0u64].deleted
+    let m: Fugue = Fugue.merge(Fugue.duplicate(f), Fugue.duplicate(f))
+    assert m == f
 }

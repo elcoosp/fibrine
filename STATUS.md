@@ -57,15 +57,7 @@ root cause is fixed and the proof re-runs.
 
 ## Known (open, low severity)
 
-- **Tombstone parity is not exact.** `fibrine.text.Rga.apply` / `Fugue.apply` record a tombstone for
-  a delete even when the target node is already present, while a local `TextReplica.delete` only
-  marks the node dead. Two replicas that reach the same text by different paths (`local delete` vs
-  `remote replay`) are therefore equal on `chars` and `text` but can differ on `tombstones`, so
-  `rga == rga` and the snapshot digest can differ until a merge. Found by the wave-H blind review
-  (pre-existing, not introduced by the insert fast path). A first fix attempt (mark-only on a
-  present node) broke the undo restore paths, which intentionally clear and re-add tombstones, so
-  it was reverted; the right fix drops a tombstone as soon as its node arrives and teaches undo
-  that rule. Not on the critical path: `merge`, sync and convergence are unaffected.
+- None.
 
 ## Defects the proofs caught (kept as regression history)
 
@@ -124,3 +116,4 @@ root cause is fixed and the proof re-runs.
 - 2026-12-29 — codec hardening after blind review (6 high + 1 medium + 1 low defects caught before landing): overflow-safe time deltas with a `u64::MAX` escape, checked seq/count arithmetic, sorted-clock and scalar-code-point strictness in the wire codecs; 7 regression tests. Gates: check ok, lint 0, `blood test` **256 passed**, proofs 9/9, fuzz gate 6×2048 failures=0.
 - 2026-12-29 — wave H: text insert fast path (fused integrate scans, index loops, right-shifts, Fugue landing index); blind review clean. Gates: check ok, lint 0, `blood test` **256 passed**, proofs 9/9, fuzz gate clean. Author's harness at load 17: Fugue 6.15 → 3.48 ms, RGA mixed 2.13 → 1.55 ms; quiet re-capture requested.
 - 2026-12-30 — toolchain 0.0.28: `blood rewrite` changed only `workspace.blood`; by hand: `Grant` now needs a `source` (coag.campaign→coag.fit `.Git{path: fit}`, new coag.campaign→coag.cov `.Git{path: cov}`, sql.sqlite→bsqlite `.Blood` + `.Random`), `fibrine.clot` tests provide `std.sys.Random.Fixed` (sql.sqlite.Memory needs it), coag bumped to v0.2.1 (0.0.28-compatible `fit_end`). Gates: `blood check` ok, `blood lint` 0 findings, `blood test` **256 passed**, proofs 9/9, fuzz gate 6×2048 failures=0, demo30 converged.
+- 2026-12-31 — wave I: canonical tombstones. `Rga`/`Fugue` tombstones now hold only ids deleted before their node arrived; a present node is just `deleted = true`. A node arriving whose id is tombstoned is born dead and clears the tombstone; `merge` drops any tombstone for a present node; undo/redo flip the deleted flag without tombstoning a present node. Local delete and remote replay now produce identical states (`a == b`, snapshot bytes equal). Gates: `blood check` ok, `blood lint` 0 findings, `blood test` **260 passed**, proofs 9/9, fuzz gate 6×2048 failures=0, demo30 converged.

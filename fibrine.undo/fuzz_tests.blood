@@ -83,7 +83,8 @@ priv fn fzc_set(mut cells: Vec<FzCell>, id: fibrine.core.OpId, live: bool, tomb:
     cells.push(FzCell { id: id, live: live, tomb: tomb })
 }
 
-/// Oracle merge: node `deleted` folds with OR (so `live` with AND), tombstones with union.
+/// Oracle merge: node `deleted` folds with OR (so `live` with AND); tombstones are only for
+/// absent nodes, so a present node never carries one.
 priv fn fzc_merge(mut cells: Vec<FzCell>, other: [FzCell]) {
     for o in other {
         let idx: Option<u64> = Option.None
@@ -312,7 +313,7 @@ test "undo fuzz: rga random local edits, remote merges, undos and redos stay con
             let popped: Option<UndoGroup> = fz_pop(mut my_undo)
             match popped {
                 Option.Some(g) => {
-                    for id in g.inserts { fzc_set(mut cells, id, false, true) }
+                    for id in g.inserts { fzc_set(mut cells, id, false, false) }
                     for id in g.deletes { fzc_set(mut cells, id, true, false) }
                     my_redo.push(g)
                 },
@@ -327,7 +328,7 @@ test "undo fuzz: rga random local edits, remote merges, undos and redos stay con
             match popped {
                 Option.Some(g) => {
                     for id in g.inserts { fzc_set(mut cells, id, true, false) }
-                    for id in g.deletes { fzc_set(mut cells, id, false, true) }
+                    for id in g.deletes { fzc_set(mut cells, id, false, false) }
                     my_undo.push(g)
                 },
                 Option.None => (),
@@ -425,7 +426,7 @@ test "undo fuzz: fugue random local edits, remote merges, undos and redos stay c
             let popped: Option<UndoGroup> = fz_pop(mut my_undo)
             match popped {
                 Option.Some(g) => {
-                    for id in g.inserts { fzc_set(mut cells, id, false, true) }
+                    for id in g.inserts { fzc_set(mut cells, id, false, false) }
                     for id in g.deletes { fzc_set(mut cells, id, true, false) }
                     my_redo.push(g)
                 },
@@ -440,7 +441,7 @@ test "undo fuzz: fugue random local edits, remote merges, undos and redos stay c
             match popped {
                 Option.Some(g) => {
                     for id in g.inserts { fzc_set(mut cells, id, true, false) }
-                    for id in g.deletes { fzc_set(mut cells, id, false, true) }
+                    for id in g.deletes { fzc_set(mut cells, id, false, false) }
                     my_undo.push(g)
                 },
                 Option.None => (),

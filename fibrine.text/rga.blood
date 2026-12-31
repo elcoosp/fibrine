@@ -57,6 +57,33 @@ priv fn add_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.core.O
     }
 }
 
+/// Remove every occurrence of `id` from a tombstone list, preserving sorted order.
+priv fn drop_tombstone(mut tombstones: Vec<fibrine.core.OpId>, id: fibrine.core.OpId) {
+    let kept: Vec<fibrine.core.OpId> = []
+    for t in tombstones.clone() {
+        if t != id { kept.push(t) }
+    }
+    tombstones = kept
+}
+
+/// Tombstones that stay in the canonical shape: sorted, deduplicated, and only for ids absent
+/// from the node set.
+priv fn clean_tombstones(nodes: [RgaChar], tombstones: [fibrine.core.OpId]) -> Vec<fibrine.core.OpId> {
+    if tombstones.len() == 0u64 { return Vec.new<fibrine.core.OpId>() }
+    let sorted: Vec<fibrine.core.OpId> = []
+    for t in tombstones { sorted.push(t) }
+    sorted.sort()
+    let out: Vec<fibrine.core.OpId> = []
+    for t in sorted {
+        let present: bool = match index_of(nodes, t) {
+            Option.Some(_) => true,
+            Option.None => false,
+        }
+        if !present && (out.len() == 0u64 || out[out.len() - 1u64] != t) { out.push(t) }
+    }
+    out
+}
+
 /// Index of the node with `id`, if the replica holds it.
 pub fn Rga.position(r: Rga, id: fibrine.core.OpId) -> Option<u64> {
     for i in 0..r.chars.len() {
@@ -89,8 +116,10 @@ priv fn canonical(mut nodes: Vec<RgaChar>, tombstones: [fibrine.core.OpId]) -> V
             uniq.push(c)
         }
     }
-    for i in 0..uniq.len() {
-        if has_tombstone(tombstones, uniq[i].id) { uniq[i].deleted = true }
+    if tombstones.len() > 0u64 {
+        for i in 0..uniq.len() {
+            if has_tombstone(tombstones, uniq[i].id) { uniq[i].deleted = true }
+        }
     }
     let out: Vec<RgaChar> = []
     for c in uniq {
@@ -125,9 +154,11 @@ priv fn canonical(mut nodes: Vec<RgaChar>, tombstones: [fibrine.core.OpId]) -> V
 /// front when its origin is absent). Anything else falls back to the canonical rebuild.
 pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
     let ch: u32 = scalar_or_replacement(c.ch)
+    let had_tomb: bool = has_tombstone(r.tombstones, c.id)
+    if had_tomb { drop_tombstone(mut r.tombstones, c.id) }
     let n: u64 = r.chars.len()
     if n == 0u64 {
-        let dead: bool = c.deleted || has_tombstone(r.tombstones, c.id)
+        let dead: bool = c.deleted || had_tomb
         r.chars.push(RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead })
         return
     }
@@ -145,18 +176,18 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
     }
     match dup {
         Option.Some(i) => {
-            if c.deleted || has_tombstone(r.tombstones, c.id) { r.chars[i].deleted = true }
+            if c.deleted || had_tomb { r.chars[i].deleted = true }
             return
         },
         Option.None => (),
     }
-    let dead: bool = c.deleted || has_tombstone(r.tombstones, c.id)
+    let dead: bool = c.deleted || had_tomb
+    let node: RgaChar = RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead }
     if c.id > max_id {
         let at: u64 = match origin_idx {
             Option.Some(i) => i + 1u64,
             Option.None => 0u64,
         }
-        let node: RgaChar = RgaChar { id: c.id, origin: c.origin, ch: ch, deleted: dead }
         r.chars.push(node)
         let j: u64 = r.chars.len() - 1u64
         while j > at {
@@ -167,7 +198,7 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
         return
     }
     let nodes: Vec<RgaChar> = r.chars.clone()
-    nodes.push(c)
+    nodes.push(node)
     let tombs: Vec<fibrine.core.OpId> = r.tombstones.clone()
     r.chars = canonical(mut nodes, tombs)
 }
@@ -178,10 +209,12 @@ pub fn Rga.apply(mut r: Rga, op: TextOp) {
         TextOp.Insert { id, origin, ch } => Rga.integrate(mut r, RgaChar { id: id, origin: origin, ch: ch, deleted: false }),
         TextOp.Delete { target } => {
             match Rga.position(r, target) {
-                Option.Some(i) => { r.chars[i].deleted = true },
-                Option.None => (),
+                Option.Some(i) => {
+                    r.chars[i].deleted = true
+                    if r.tombstones.len() > 0u64 { drop_tombstone(mut r.tombstones, target) }
+                },
+                Option.None => add_tombstone(mut r.tombstones, target),
             }
-            add_tombstone(mut r.tombstones, target)
         },
     }
 }
@@ -196,7 +229,13 @@ pub fn Rga.merge(a: Rga, other: Rga) -> Rga {
     let tombs: Vec<fibrine.core.OpId> = []
     for t in a.tombstones { add_tombstone(mut tombs, t) }
     for t in other.tombstones { add_tombstone(mut tombs, t) }
-    Rga { chars: canonical(mut nodes, tombs), tombstones: tombs }
+    let ordered: Vec<RgaChar> = canonical(mut nodes, tombs)
+    let kept: Vec<fibrine.core.OpId> = if tombs.len() == 0u64 {
+        tombs
+    } else {
+        clean_tombstones(ordered, tombs)
+    }
+    Rga { chars: ordered, tombstones: kept }
 }
 
 /// Number of visible characters.
