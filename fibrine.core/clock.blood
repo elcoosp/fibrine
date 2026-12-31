@@ -32,16 +32,18 @@ pub fn Lamport.new() -> Lamport {
     Lamport { time: 0u64 }
 }
 
-/// Advance for a local operation and return the new time.
+/// Advance for a local operation and return the new time. Saturates at `u64::MAX`: no clock can
+/// step past the largest representable time.
 pub fn Lamport.tick(mut c: Lamport) -> Lamport {
-    c.time += 1
+    if c.time < 0xffff_ffff_ffff_ffffu64 { c.time += 1 }
     c
 }
 
-/// Observe a remote time (`max(local, remote) + 1`).
+/// Observe a remote time (`max(local, remote) + 1`), saturating at `u64::MAX` so an id carrying
+/// the largest time cannot trap the clock.
 pub fn Lamport.observe(mut c: Lamport, remote: u64) -> Lamport {
     let high: u64 = if remote > c.time { remote } else { c.time }
-    Lamport { time: high + 1u64 }
+    if high == 0xffff_ffff_ffff_ffffu64 { Lamport { time: high } } else { Lamport { time: high + 1u64 } }
 }
 
 /// A timestamp used by the last-writer-wins structures: Lamport time plus the replica that wrote.

@@ -26,3 +26,25 @@ test "merge_from: Fugue clock passes the merged ids" {
         _ => assert false,
     }
 }
+
+test "merge_from: a state holding the largest time does not trap the clock" {
+    let raw: Rga = Rga.new()
+    Rga.apply(mut raw, TextOp.Insert {
+        id: fibrine.core.OpId.new(1u32, 18446744073709551615u64, 1u64),
+        origin: Option.None, ch: 97u32,
+    })
+    let b: TextReplica = TextReplica.new(2u32)
+    TextReplica.merge_from(mut b, raw)
+    let _ins: Vec<TextOp> = TextReplica.insert(mut b, 0u64, "z")
+    assert TextReplica.len(b) == 2u64
+}
+
+test "merge_from: the clock lands one past the highest merged time, not one per node" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let _ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "abc")
+    let b: TextReplica = TextReplica.new(2u32)
+    TextReplica.merge_from(mut b, a.rga)
+    assert b.clock.time == 4u64
+    TextReplica.merge_from(mut b, a.rga)
+    assert b.clock.time == 4u64
+}

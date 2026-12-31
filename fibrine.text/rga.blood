@@ -374,9 +374,12 @@ pub fn TextReplica.apply(mut r: TextReplica, ops: Vec<TextOp>) {
 pub fn TextReplica.merge_from(mut r: TextReplica, other: Rga) {
     r.rga = Rga.merge(Rga.duplicate(r.rga), other)
     // A state merge brings in ids this replica never issued: its Lamport clock must pass them,
-    // or the next local op would mint a time older than ids it already holds.
-    for c in r.rga.chars { r.clock = fibrine.core.Lamport.observe(mut r.clock, c.id.time) }
-    for t in r.rga.tombstones { r.clock = fibrine.core.Lamport.observe(mut r.clock, t.time) }
+    // or the next local op would mint a time older than ids it already holds. One observation of
+    // the highest merged time keeps the clock tight and the merge idempotent.
+    let high: Vec<u64> = [r.clock.time]
+    for c in r.rga.chars { if c.id.time > high[0] { high[0] = c.id.time } }
+    for t in r.rga.tombstones { if t.time > high[0] { high[0] = t.time } }
+    if high[0] > r.clock.time { r.clock = fibrine.core.Lamport.observe(mut r.clock, high[0]) }
 }
 
 /// The replica's visible text.

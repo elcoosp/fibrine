@@ -57,10 +57,8 @@ root cause is fixed and the proof re-runs.
 
 ## Known (open, low severity)
 
-- **`merge_from` does not advance the Lamport clock.** A replica that state-merges another's
-  `Rga`/`Fugue` keeps its own clock, so the next local op can mint an `OpId` whose Lamport time is
-  not greater than an id it now holds (found by the wave-J blind review; pre-existing, op-log sync
-  unaffected because log records are keyed by `(agent, seq)`).
+- **RESOLVED (wave K)** — `merge_from` now advances the Lamport clock past the merged ids and the
+  clock saturates at `u64::MAX` (a merge holding a max-time id used to trap).
 
 - None.
 
@@ -123,3 +121,4 @@ root cause is fixed and the proof re-runs.
 - 2026-12-30 — toolchain 0.0.28: `blood rewrite` changed only `workspace.blood`; by hand: `Grant` now needs a `source` (coag.campaign→coag.fit `.Git{path: fit}`, new coag.campaign→coag.cov `.Git{path: cov}`, sql.sqlite→bsqlite `.Blood` + `.Random`), `fibrine.clot` tests provide `std.sys.Random.Fixed` (sql.sqlite.Memory needs it), coag bumped to v0.2.1 (0.0.28-compatible `fit_end`). Gates: `blood check` ok, `blood lint` 0 findings, `blood test` **256 passed**, proofs 9/9, fuzz gate 6×2048 failures=0, demo30 converged.
 - 2026-12-31 — wave I: canonical tombstones. `Rga`/`Fugue` tombstones now hold only ids deleted before their node arrived; a present node is just `deleted = true`. A node arriving whose id is tombstoned is born dead and clears the tombstone; `merge` drops any tombstone for a present node; undo/redo flip the deleted flag without tombstoning a present node. Local delete and remote replay now produce identical states (`a == b`, snapshot bytes equal). Gates: `blood check` ok, `blood lint` 0 findings, `blood test` **260 passed**, proofs 9/9, fuzz gate 6×2048 failures=0, demo30 converged.
 - 2026-12-31 — wave I (canonical tombstones) + wave J (delete ops own `OpId`): tombstones only for deletes that arrived before their node, delete ops carry their own id so op logs no longer drop deletes; blind reviews clean (2 latent/low findings recorded). Gates: check ok, lint 0, `blood test` **262 passed**, proofs 9/9, differential 11/11, fuzz gate 6×2048 failures=0.
+- 2026-12-31 — wave K: `merge_from` observes the highest merged id time once in the Lamport clock (idempotent); `Lamport.tick`/`observe` saturate at u64::MAX (blind-review medium: max-time id trapped through merge_from). Gates: check ok, lint 0, text 48/48, core 13, undo 17, sync 42, store 41, clot 6, persist 16, collab-doc 4/4, differential 11/11.

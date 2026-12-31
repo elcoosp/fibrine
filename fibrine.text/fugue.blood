@@ -484,9 +484,12 @@ pub fn FugueReplica.apply(mut r: FugueReplica, ops: Vec<FugueOp>) {
 pub fn FugueReplica.merge_from(mut r: FugueReplica, other: Fugue) {
     r.fugue = Fugue.merge(Fugue.duplicate(r.fugue), other)
     // A state merge brings in ids this replica never issued: its Lamport clock must pass them,
-    // or the next local op would mint a time older than ids it already holds.
-    for c in r.fugue.chars { r.clock = fibrine.core.Lamport.observe(mut r.clock, c.id.time) }
-    for t in r.fugue.tombstones { r.clock = fibrine.core.Lamport.observe(mut r.clock, t.time) }
+    // or the next local op would mint a time older than ids it already holds. One observation of
+    // the highest merged time keeps the clock tight and the merge idempotent.
+    let high: Vec<u64> = [r.clock.time]
+    for c in r.fugue.chars { if c.id.time > high[0] { high[0] = c.id.time } }
+    for t in r.fugue.tombstones { if t.time > high[0] { high[0] = t.time } }
+    if high[0] > r.clock.time { r.clock = fibrine.core.Lamport.observe(mut r.clock, high[0]) }
 }
 
 /// The replica's visible text.

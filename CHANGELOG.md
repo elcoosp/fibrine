@@ -4,6 +4,12 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- `merge_from` now advances the replica's Lamport clock past the merged ids (one observation of the
+  highest merged time), so the next local op cannot mint a time older than ids the replica already
+  holds. `Lamport.tick` / `Lamport.observe` saturate at `u64::MAX` instead of trapping on an id that
+  carries the largest time. The collab-doc scenario's expected concurrent body text changes
+  accordingly ("note: Fibrine steady holds").
+
 - Canonical tombstones: `tombstones` holds only ids deleted before their node arrived; a delete of
   a present node just sets `deleted = true`, `integrate` clears the tombstone when the node
   arrives (born dead), `merge` filters tombstones for present nodes, and `undo`/`redo` flip
