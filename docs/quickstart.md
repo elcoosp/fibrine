@@ -134,7 +134,7 @@ envelope carrying the sender's state vector:
 // Receiver announces what it already has; sender plans the cheapest reply.
 let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(receiver_log)
 let plan: fibrine.store.BootstrapPlan =
-    fibrine.store.plan_bootstrap(fibrine.store.Snapshot.Rga(sender.rga), sender_log, sv)
+    fibrine.store.plan_bootstrap(fibrine.store.Snapshot.Rga(sender.rga), sender_log, sender_sv, sv)
 let reply: Vec<u8> = fibrine.store.encode_bootstrap_reply(plan.reply)
 // plan.choice is BootstrapChoice.Snapshot or BootstrapChoice.Ops; both candidate sizes are
 // reported (plan.snapshot_reply_bytes, plan.ops_reply_bytes, plan.ops_payload_bytes, ...).
@@ -143,16 +143,20 @@ let reply: Vec<u8> = fibrine.store.encode_bootstrap_reply(plan.reply)
 fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut receiver_sv, reply)?
 ```
 
-- Rule: snapshot is chosen iff the encoded `FIBB` reply is strictly smaller than the encoded
-  `FIBW` ops reply. For a 1000-character RGA document and an empty receiver that is 6 701 B
-  (6 678 B `FIBS`) against 11 243 B of ops; a 3-op divergence is 51 B of ops against the same
-  6 701 B snapshot.
+- Rule: the snapshot is chosen when the sender's `sender_sv` is not `OpLog.state_vector(sender_log)`
+  — a replica bootstrapped from a snapshot holds the state and the state vector with no op
+  history, so its ops reply would carry only its own later edits (`plan.log_complete == false`) —
+  or when the encoded `FIBB` reply is strictly smaller than the encoded `FIBW` ops reply. Ties pick
+  ops. For a 1000-character RGA document and an empty receiver that is 6 701 B (6 678 B `FIBS`)
+  against 11 243 B of ops; a 3-op divergence is 51 B of ops against the same 6 701 B snapshot.
 - `fibrine.store.decode_bootstrap_reply` dispatches on the frame magic (`FIBW` vs `FIBB`) and
   rejects malformed frames with the typed `StoreError` / `fibrine.sync.WireError`; `FIBB` is
   canonical (minimal varints, ascending clocks, canonical inner `FIBD`, no trailing bytes).
 - `apply_bootstrap_rga` / `apply_bootstrap_fugue` merge the snapshot into the replica with
   `merge_from` and replay any suffix ops; the receiver's state vector ends up covering the
-  sender's log, so no further state-vector sync is needed.
+  sender's log, so no further state-vector sync is needed. Both branches decode every payload
+  before applying it: an operation that does not decode fails with a `fibrine.sync.WireError`
+  instead of being skipped while the state vector still advances.
 
 - `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
   (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A

@@ -11,7 +11,10 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   frames; `apply_bootstrap_rga` / `apply_bootstrap_fugue` merge a snapshot into a replica and
   replay its suffix, advancing the receiver's state vector to cover the sender's log. For a
   1000-char RGA divergence: 6 701 B snapshot reply vs 11 243 B ops reply; a 3-op divergence is
-  51 B of ops.
+  51 B of ops. `plan_bootstrap` takes the sender's state vector as well and answers with a
+  snapshot whenever the log is not a complete source for the state (`BootstrapPlan.log_complete`),
+  so a replica bootstrapped from a snapshot no longer serves a partial ops reply to the next peer;
+  both branches reject an undecodable op payload with `WireError` instead of skipping it.
 
 - Toolchain pin raised to Blood 0.0.29: `blood rewrite --to 0.0.29` changed no sources, `blood pkg
   update` re-locked the seven `pkg` entries to `e81cbcb1b714`, and the documented pins (README badge,
