@@ -11,6 +11,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   covers (a state-vector comparison is not enough: a pruned log keeps its agents' newest records),
   so `plan_bootstrap` answers the next peer with a snapshot instead of a partial delta.
 
+- Hostile-input coverage for the bootstrap handshake (`fibrine.store/bootstrap_fuzz_tests.blood`):
+  seeded random buffers and frame-shaped garbage must be rejected with a typed error, and every
+  truncation, trailing byte and single-bit flip over valid `FIBB` snapshot replies and `FIBW` ops
+  replies must either be rejected or re-encode to exactly the bytes they came from.
+
 - Snapshot-based bootstrap handshake (`fibrine.store/bootstrap.blood`): `plan_bootstrap` picks
   between a `FIBW` ops reply and a `FIBB`-wrapped `FIBD` snapshot reply by encoded byte size
   (snapshot iff strictly smaller), reporting both candidate sizes in `BootstrapPlan`.

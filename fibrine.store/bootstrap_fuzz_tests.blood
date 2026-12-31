@@ -1,0 +1,143 @@
+namespace fibrine.store
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn bfh_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// `n` deterministic random bytes derived from `salt`.
+priv fn bfh_random(n: u64, salt: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let st: Vec<u64> = [bfh_next(salt + 11u64)]
+    for _i in 0..n {
+        st[0] = bfh_next(st[0])
+        out.push((st[0] % 256u64).to_u8())
+    }
+    out
+}
+
+/// Decode status tag for a bootstrap reply.
+priv fn bfh_status(bytes: [u8]) -> str {
+    try {
+        let _r: BootstrapReply = decode_bootstrap_reply(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+        fibrine.sync.WireError.Truncated => "wire-truncated",
+        fibrine.sync.WireError.TrailingBytes => "wire-trailing",
+        fibrine.sync.WireError.InvalidTag => "wire-invalid-tag",
+        fibrine.sync.WireError.InvalidOp => "wire-invalid-op",
+        fibrine.sync.WireError.Overlong => "wire-overlong",
+    }
+}
+
+/// A valid FIBB snapshot reply and a valid FIBW ops reply for the same sender.
+priv fn bfh_frames(n: u64) -> (Vec<u8>, Vec<u8>) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "中"]
+    let s: u64 = 29u64
+    for i in 0..n {
+        s = bfh_next(s)
+        let at: u64 = (s >> 33u64) % (fibrine.text.TextReplica.len(r) + 1u64)
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, at, units[i % 6u64].clone())
+        fibrine.sync.log_text_ops(mut log, ops)
+    }
+    let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    let snap_reply: BootstrapReply = BootstrapReply.Snapshot {
+        from_state: sv.clone(),
+        document: Document { snapshot: encode_rga_snapshot(r.rga), log: fibrine.sync.OpLog.new() },
+    }
+    let ops_reply: BootstrapReply = BootstrapReply.Ops(fibrine.sync.SyncMessage {
+        from_state: sv,
+        ops: log.ops.clone(),
+    })
+    (encode_bootstrap_reply(snap_reply), encode_bootstrap_reply(ops_reply))
+}
+
+/// Every byte string that decodes must re-encode to itself: the frames are canonical.
+priv fn bfh_canonical(bytes: [u8]) fails { StoreError, fibrine.sync.WireError } {
+    if bfh_status(bytes) == "ok" {
+        let r: BootstrapReply = decode_bootstrap_reply(bytes)?
+        assert encode_bootstrap_reply(r) == bytes
+    }
+}
+
+test "bootstrap hostile: random buffers never trap and accepted frames re-encode canonically" (seed: u64) {
+    let empty: Vec<u8> = []
+    assert bfh_status(empty) == "truncated"
+    for n in 1..=6u64 {
+        let zeros: Vec<u8> = []
+        let ones: Vec<u8> = []
+        for _i in 0..n {
+            zeros.push(0u8)
+            ones.push(0xffu8)
+        }
+        if n < 4u64 {
+            assert bfh_status(zeros) == "truncated"
+            assert bfh_status(ones) == "truncated"
+        } else {
+            assert bfh_status(zeros) == "bad-magic"
+            assert bfh_status(ones) == "bad-magic"
+        }
+    }
+    for n in 4..=40u64 {
+        for k in 0..8u64 {
+            let rnd: Vec<u8> = bfh_random(n, seed * 31u64 + k * 7u64 + n)
+            bfh_canonical(rnd)?
+        }
+    }
+    // Frame-shaped garbage: the right magic with hostile lengths.
+    let magic: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x42u8, 1u8]
+    for k in 0..24u64 {
+        let tail: Vec<u8> = bfh_random(k, seed * 13u64 + k)
+        let frame: Vec<u8> = magic.clone()
+        for b in tail { frame.push(b) }
+        bfh_canonical(frame)?
+    }
+}
+
+test "bootstrap hostile: bit flips, truncations and trailing bytes over a valid snapshot reply" (seed: u64) {
+    let (snap, ops) = bfh_frames(24u64)
+    assert bfh_status(snap) == "ok"
+    assert bfh_status(ops) == "ok"
+    assert encode_bootstrap_reply(decode_bootstrap_reply(snap)?) == snap
+    assert encode_bootstrap_reply(decode_bootstrap_reply(ops)?) == ops
+
+    for cut in 0..snap.len() {
+        assert bfh_status(snap.slice(0u64, cut)) != "ok"
+    }
+    let extra: Vec<u8> = snap.clone()
+    extra.push(0u8)
+    assert bfh_status(extra) == "trailing"
+    for cut in 0..ops.len() {
+        assert bfh_status(ops.slice(0u64, cut)) != "ok"
+    }
+    let ops_extra: Vec<u8> = ops.clone()
+    ops_extra.push(0u8)
+    assert bfh_status(ops_extra) == "wire-trailing"
+
+    let step: u64 = 1u64 + (seed % 3u64)
+    let start: u64 = (seed >> 8u64) % snap.len()
+    let i: u64 = 0u64
+    while i < 24u64 {
+        let at: u64 = (start + i * step) % snap.len()
+        let flipped: Vec<u8> = snap.clone()
+        flipped[at] = flipped[at] ^ 1u8
+        bfh_canonical(flipped)?
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < 24u64 {
+        let at: u64 = (start + j * step) % ops.len()
+        let flipped: Vec<u8> = ops.clone()
+        flipped[at] = flipped[at] ^ 0x80u8
+        bfh_canonical(flipped)?
+        j = j + 1u64
+    }
+}
