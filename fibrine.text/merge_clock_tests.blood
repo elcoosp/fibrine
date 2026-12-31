@@ -1,0 +1,28 @@
+namespace fibrine.text
+
+// A state merge brings in ids the replica never issued. Its Lamport clock must pass them, or the
+// next local operation mints an id whose time is not greater than ids the replica already holds.
+
+test "merge_from: RGA clock passes the merged ids" {
+    let a: TextReplica = TextReplica.new(1u32)
+    let _ops: Vec<TextOp> = TextReplica.insert(mut a, 0u64, "abc")
+    let b: TextReplica = TextReplica.new(2u32)
+    TextReplica.merge_from(mut b, a.rga)
+    let del: Vec<TextOp> = TextReplica.delete(mut b, 0u64, 1u64)
+    match del[0] {
+        TextOp.Delete { id, .. } => assert id.time > 3u64,
+        _ => assert false,
+    }
+}
+
+test "merge_from: Fugue clock passes the merged ids" {
+    let a: FugueReplica = FugueReplica.new(1u32)
+    let _ops: Vec<FugueOp> = FugueReplica.insert(mut a, 0u64, "abc")
+    let b: FugueReplica = FugueReplica.new(2u32)
+    FugueReplica.merge_from(mut b, a.fugue)
+    let del: Vec<FugueOp> = FugueReplica.delete(mut b, 0u64, 1u64)
+    match del[0] {
+        FugueOp.Delete { id, .. } => assert id.time > 3u64,
+        _ => assert false,
+    }
+}

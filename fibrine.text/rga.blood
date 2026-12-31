@@ -373,6 +373,10 @@ pub fn TextReplica.apply(mut r: TextReplica, ops: Vec<TextOp>) {
 /// State-based merge from another replica's sequence.
 pub fn TextReplica.merge_from(mut r: TextReplica, other: Rga) {
     r.rga = Rga.merge(Rga.duplicate(r.rga), other)
+    // A state merge brings in ids this replica never issued: its Lamport clock must pass them,
+    // or the next local op would mint a time older than ids it already holds.
+    for c in r.rga.chars { r.clock = fibrine.core.Lamport.observe(mut r.clock, c.id.time) }
+    for t in r.rga.tombstones { r.clock = fibrine.core.Lamport.observe(mut r.clock, t.time) }
 }
 
 /// The replica's visible text.

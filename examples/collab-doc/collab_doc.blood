@@ -202,7 +202,7 @@ test "collab-doc: three replicas converge after concurrent edits and undo" {
 test "collab-doc: the converged body text and notes are what the scenario expects" {
     let rs: Vec<Replica> = scenario()
     let body: str = doc_body(rs[0].doc.clone())
-    assert body == "steady note: Fibrine holds"
+    assert body == "note: Fibrine steady holds"
     let notes: str = fibrine.text.FugueReplica.text(rs[0].notes)
     assert notes == "gammabetaalpha"
     assert notes.contains("alpha") && notes.contains("beta") && notes.contains("gamma")
