@@ -2,13 +2,13 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 264 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.28, on top of a 114 000-case seeded fuzz campaign.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 264 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.29, on top of a 114 000-case seeded fuzz campaign.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
-    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.28-B3122E?style=flat-square" alt="Blood toolchain 0.0.28"/></a>
+    <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
     <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-264%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
     <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9710-B3122E?style=flat-square" alt="Ten Proof.Proved convergence models"/></a>
@@ -25,7 +25,7 @@
 
 ## Quickstart
 
-Requires [Blood](https://github.com/anomalyco/blood) 0.0.28 (Linux or macOS).
+Requires [Blood](https://github.com/anomalyco/blood) 0.0.29 (Linux or macOS).
 
 ```bash
 git clone https://github.com/elcoosp/fibrine
@@ -106,7 +106,7 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
 - **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as varint delta columns with an interned agent table and a BLAKE3 content address, ships a Snappy frame codec, and has a separate state snapshot codec (`FIBS`): a 1000-char document is 5.9 KB (RGA) / 6.9 KB (Fugue) as a snapshot and 10.6 KB / 16.0 KB as a replayable op log, against 69.8 KB / 90.5 KB before. `fibrine.persist` round-trips that log through `pkg/kv`.
 - **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/internal/differential.md)).
-- **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.28).
+- **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.29).
 
 ## How it works
 
@@ -226,7 +226,7 @@ medians of five runs on a host at 1-minute load 6 (Perf Demon capture, [`docs/be
 ## Status
 
 > [!IMPORTANT]
-> fibrine is pre-1.0 (`0.1.0`, tagged) and tracks the pre-alpha Blood compiler pinned to 0.0.28. Pin the `v0.1.0` tag or track `main`.
+> fibrine is pre-1.0 (`0.1.0`, tagged) and tracks the pre-alpha Blood compiler pinned to 0.0.29. Pin the `v0.1.0` tag or track `main`.
 
 - **CI** runs `blood check`, `blood lint` (0 findings) and `blood test` (264 passing) on `ubuntu-latest`, plus `blood test --seeds 0:200` and a wasm32 cdylib build on Ubuntu. The wasm job is informational until the runner's `lld` matches LLVM 23.
 - **Distribution:** the awesome-blood listing is open ([hashgraph-online/awesome-blood#60](https://github.com/hashgraph-online/awesome-blood/pull/60)); no HOL page or badge yet.

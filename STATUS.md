@@ -1,7 +1,7 @@
 ---
 version: "0.1.0"
 updated: "2026-12-28"
-toolchain: "0.0.28"
+toolchain: "0.0.29"
 ---
 
 # fibrine — status (ratchet)

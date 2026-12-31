@@ -4,6 +4,12 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Toolchain pin raised to Blood 0.0.29: `blood rewrite --to 0.0.29` changed no sources, `blood pkg
+  update` re-locked the seven `pkg` entries to `e81cbcb1b714`, and the documented pins (README badge,
+  requires line, CI installer URLs, `ARCHITECTURE.md`, `STATUS.md`, `CONTRIBUTING.md`, `AGENTS.md`,
+  `RESUME.md`, `bench/README.md`, `docs/performance.md`) now read 0.0.29. The new 0.0.29 lint rules
+  (`too_many_params`, `bool_param_flag`) report nothing in fibrine: `blood lint` stays at 0 findings.
+
 - `merge_from` now advances the replica's Lamport clock past the merged ids (one observation of the
   highest merged time), so the next local op cannot mint a time older than ids the replica already
   holds. `Lamport.tick` / `Lamport.observe` saturate at `u64::MAX` instead of trapping on an id that
