@@ -14,10 +14,10 @@
 /// Fugue Insert: 0x00 | left flag u8 (0/1) [left id if 1]
 ///                    | right flag u8 (0/1) [right id if 1]
 ///                    | ch uleb (Unicode scalar value)
-/// Fugue Delete: 0x01 | target id
+/// Fugue Delete: 0x01 | target id (the record id is the delete operation's own id)
 /// RGA Insert:   0x00 | origin flag u8 (0/1) [origin id if 1]
 ///                    | ch uleb (Unicode scalar value)
-/// RGA Delete:   0x01 | target id
+/// RGA Delete:   0x01 | target id (the record id is the delete operation's own id)
 /// ```
 ///
 /// Varints are canonical (shortest form). Decoding is fully bounds-checked: every read checks the
@@ -132,7 +132,7 @@ pub fn encode_fugue_op(record_id: fibrine.core.OpId, op: fibrine.text.FugueOp) -
             }
             pw_put_uleb(mut out, ch.to_u64())
         },
-        fibrine.text.FugueOp.Delete { target } => {
+        fibrine.text.FugueOp.Delete { target, .. } => {
             out.push_byte(1u8)
             pw_put_id(mut out, record_id, target)
         },
@@ -167,7 +167,7 @@ pub fn decode_fugue_op(record_id: fibrine.core.OpId, bytes: [u8]) -> fibrine.tex
     } else if tag == 1u8 {
         let (target, at1) = pw_take_id(bytes, 1u64, record_id)?
         if at1 != bytes.len() { fail WireError.TrailingBytes }
-        fibrine.text.FugueOp.Delete { target: target }
+        fibrine.text.FugueOp.Delete { id: record_id, target: target }
     } else {
         fail WireError.InvalidTag
     }
@@ -185,7 +185,7 @@ pub fn encode_text_op(record_id: fibrine.core.OpId, op: fibrine.text.TextOp) -> 
             }
             pw_put_uleb(mut out, ch.to_u64())
         },
-        fibrine.text.TextOp.Delete { target } => {
+        fibrine.text.TextOp.Delete { target, .. } => {
             out.push_byte(1u8)
             pw_put_id(mut out, record_id, target)
         },
@@ -212,7 +212,7 @@ pub fn decode_text_op(record_id: fibrine.core.OpId, bytes: [u8]) -> fibrine.text
     } else if tag == 1u8 {
         let (target, at1) = pw_take_id(bytes, 1u64, record_id)?
         if at1 != bytes.len() { fail WireError.TrailingBytes }
-        fibrine.text.TextOp.Delete { target: target }
+        fibrine.text.TextOp.Delete { id: record_id, target: target }
     } else {
         fail WireError.InvalidTag
     }
@@ -222,7 +222,7 @@ pub fn decode_text_op(record_id: fibrine.core.OpId, bytes: [u8]) -> fibrine.text
 priv fn fw_op_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
     match op {
         fibrine.text.FugueOp.Insert { id, .. } => id,
-        fibrine.text.FugueOp.Delete { target } => target,
+        fibrine.text.FugueOp.Delete { id, .. } => id,
     }
 }
 
@@ -230,7 +230,7 @@ priv fn fw_op_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
 priv fn tw_op_id(op: fibrine.text.TextOp) -> fibrine.core.OpId {
     match op {
         fibrine.text.TextOp.Insert { id, .. } => id,
-        fibrine.text.TextOp.Delete { target } => target,
+        fibrine.text.TextOp.Delete { id, .. } => id,
     }
 }
 

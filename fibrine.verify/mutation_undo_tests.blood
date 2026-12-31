@@ -34,7 +34,7 @@ test "undo invariants: RGA restore and redo never tombstone a present node" {
     let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 1u64, 2u64)
     let ids: Vec<fibrine.core.OpId> = []
     for op in dels {
-        match op { fibrine.text.TextOp.Delete { target } => ids.push(target), _ => () }
+        match op { fibrine.text.TextOp.Delete { target, .. } => ids.push(target), _ => () }
     }
     fibrine.undo.UndoStack.record_rga_delete(mut s, dels)
     let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo(mut s, mut r)
@@ -92,7 +92,7 @@ test "undo invariants: Fugue restore and redo never tombstone a present node" {
     let dels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, 1u64, 2u64)
     let ids: Vec<fibrine.core.OpId> = []
     for op in dels {
-        match op { fibrine.text.FugueOp.Delete { target } => ids.push(target), _ => () }
+        match op { fibrine.text.FugueOp.Delete { target, .. } => ids.push(target), _ => () }
     }
     fibrine.undo.UndoStack.record_fugue_delete(mut s, dels)
     let _u: Vec<fibrine.core.OpId> = fibrine.undo.UndoStack.undo_fugue(mut s, mut r)
@@ -238,7 +238,7 @@ test "undo invariants: a stale tombstone after restore is caught by the canonica
     fibrine.text.TextReplica.apply(mut r, ops)
     let target_id: Option<fibrine.core.OpId> = Option.None
     for op in ops {
-        match op { fibrine.text.TextOp.Delete { target } => target_id = Option.Some(target), _ => () }
+        match op { fibrine.text.TextOp.Delete { target, .. } => target_id = Option.Some(target), _ => () }
     }
     let tid: fibrine.core.OpId = target_id ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
     assert !r.rga.tombstones.contains(tid)

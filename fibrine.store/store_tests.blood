@@ -37,3 +37,40 @@ test "store: content address is stable and sensitive to the payload" {
     assert log_digest(a) == log_digest(a)
     assert log_digest(a) != log_digest(b)
 }
+
+test "store regression: a logged delete survives encode_log/decode_log and a FIBS snapshot" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "ab")
+    fibrine.sync.log_text_ops(mut log, ins)
+    let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 0u64, 1u64)
+    fibrine.sync.log_text_ops(mut log, dels)
+    assert log.ops.len() == 3u64
+    let bytes: Vec<u8> = encode_log(log)
+    let back: fibrine.sync.OpLog = decode_log(bytes)?
+    assert back.ops.len() == 3u64
+    assert encode_log(back) == bytes
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    fibrine.sync.replay_text(mut r, back)
+    assert fibrine.text.TextReplica.text(r) == "b"
+    let snap: Vec<u8> = encode_rga_snapshot(a.rga)
+    let rback: fibrine.text.Rga = decode_rga_snapshot(snap)?
+    assert fibrine.text.Rga.text(rback) == "b"
+
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let flog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let fins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "ab")
+    fibrine.sync.log_ops(mut flog, fins)
+    let fdels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut fa, 0u64, 1u64)
+    fibrine.sync.log_ops(mut flog, fdels)
+    assert flog.ops.len() == 3u64
+    let fbytes: Vec<u8> = encode_log(flog)
+    let fback: fibrine.sync.OpLog = decode_log(fbytes)?
+    assert fback.ops.len() == 3u64
+    let fr: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    fibrine.sync.replay(mut fr, fback)
+    assert fibrine.text.FugueReplica.text(fr) == "b"
+    let fsnap: Vec<u8> = encode_fugue_snapshot(fa.fugue)
+    let fsnap_back: fibrine.text.Fugue = decode_fugue_snapshot(fsnap)?
+    assert fibrine.text.Fugue.text(fsnap_back) == "b"
+}

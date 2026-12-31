@@ -213,7 +213,7 @@ priv fn wrt_gen_text_case(mut t: std.Tape) -> WrtTextCase {
         fibrine.text.TextOp.Insert { id: record, origin: origin, ch: ch }
     } else {
         let target: fibrine.core.OpId = wrt_pick_id(mut t)
-        fibrine.text.TextOp.Delete { target: target }
+        fibrine.text.TextOp.Delete { id: record, target: target }
     }
     WrtTextCase { record: record, op: op }
 }
@@ -235,7 +235,7 @@ priv fn wrt_gen_fugue_case(mut t: std.Tape) -> WrtFugueCase {
         fibrine.text.FugueOp.Insert { id: record, left: left, right: right, ch: ch }
     } else {
         let target: fibrine.core.OpId = wrt_pick_id(mut t)
-        fibrine.text.FugueOp.Delete { target: target }
+        fibrine.text.FugueOp.Delete { id: record, target: target }
     }
     WrtFugueCase { record: record, op: op }
 }
@@ -501,8 +501,8 @@ priv fn wrt_payload_case(n: u8) -> WrtPayloadCase {
             let target: fibrine.core.OpId = fibrine.core.OpId.new(3u32, 5u64, 2u64)
             WrtPayloadCase {
                 record: r,
-                text: fibrine.text.TextOp.Delete { target: target },
-                fugue: fibrine.text.FugueOp.Delete { target: target },
+                text: fibrine.text.TextOp.Delete { id: r, target: target },
+                fugue: fibrine.text.FugueOp.Delete { id: r, target: target },
             }
         },
         3u8 => {
@@ -540,8 +540,8 @@ priv fn wrt_payload_case(n: u8) -> WrtPayloadCase {
             let target: fibrine.core.OpId = fibrine.core.OpId.new(4294967294u32, 18446744073709551615u64, 0u64)
             WrtPayloadCase {
                 record: r,
-                text: fibrine.text.TextOp.Delete { target: target },
-                fugue: fibrine.text.FugueOp.Delete { target: target },
+                text: fibrine.text.TextOp.Delete { id: r, target: target },
+                fugue: fibrine.text.FugueOp.Delete { id: r, target: target },
             }
         },
     }
@@ -567,7 +567,8 @@ priv fn wrt_broken_decode_text(record: fibrine.core.OpId, bytes: [u8]) -> Option
                 }
                 Option.Some(fibrine.text.TextOp.Insert { id: id, origin: bad, ch: ch })
             },
-            fibrine.text.TextOp.Delete { target } => Option.Some(fibrine.text.TextOp.Delete {
+            fibrine.text.TextOp.Delete { id, target } => Option.Some(fibrine.text.TextOp.Delete {
+                id: id,
                 target: fibrine.core.OpId.new(target.agent, record.time, record.seq),
             }),
         },

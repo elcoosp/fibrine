@@ -111,7 +111,7 @@ pub fn UndoStack.record_rga_delete(mut s: UndoStack, ops: Vec<fibrine.text.TextO
     let ids: Vec<fibrine.core.OpId> = []
     for op in ops {
         match op {
-            fibrine.text.TextOp.Delete { target } => ids.push(target),
+            fibrine.text.TextOp.Delete { target, .. } => ids.push(target),
             _ => (),
         }
     }
@@ -137,7 +137,7 @@ pub fn UndoStack.record_fugue_delete(mut s: UndoStack, ops: Vec<fibrine.text.Fug
     let ids: Vec<fibrine.core.OpId> = []
     for op in ops {
         match op {
-            fibrine.text.FugueOp.Delete { target } => ids.push(target),
+            fibrine.text.FugueOp.Delete { target, .. } => ids.push(target),
             _ => (),
         }
     }

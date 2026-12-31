@@ -79,12 +79,18 @@ pub fn text_step(s: TextState, a: TextAct) -> Option<TextState> {
         },
         TextAct.DeleteA { node } => {
             let na: fibrine.text.Rga = s.a.clone()
-            fibrine.text.Rga.apply(mut na, fibrine.text.TextOp.Delete { target: text_node(node).id })
+            fibrine.text.Rga.apply(mut na, fibrine.text.TextOp.Delete {
+                id: fibrine.core.OpId.new(3u32, 10u64 + node.to_u64(), 1u64),
+                target: text_node(node).id,
+            })
             Option.Some(TextState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
         },
         TextAct.DeleteB { node } => {
             let nb: fibrine.text.Rga = s.b.clone()
-            fibrine.text.Rga.apply(mut nb, fibrine.text.TextOp.Delete { target: text_node(node).id })
+            fibrine.text.Rga.apply(mut nb, fibrine.text.TextOp.Delete {
+                id: fibrine.core.OpId.new(4u32, 10u64 + node.to_u64(), 1u64),
+                target: text_node(node).id,
+            })
             Option.Some(TextState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
         },
         TextAct.MergeAB => Option.Some(TextState {

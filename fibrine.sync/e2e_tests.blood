@@ -41,3 +41,27 @@ test "e2e: two RGA text replicas sync through the Merkle protocol and converge" 
     let t: str = fibrine.text.TextReplica.text(a)
     assert t.contains("hello") && t.contains("world")
 }
+
+test "e2e regression: a delete logged after its insert is not dropped on replay" {
+    let a: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: OpLog = OpLog.new()
+    let ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut a, 0u64, "ab")
+    log_text_ops(mut log, ins)
+    let dels: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut a, 0u64, 1u64)
+    log_text_ops(mut log, dels)
+    assert log.ops.len() == 3u64
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    replay_text(mut r, log)
+    assert fibrine.text.TextReplica.text(r) == "b"
+
+    let fa: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let flog: OpLog = OpLog.new()
+    let fins: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut fa, 0u64, "ab")
+    log_ops(mut flog, fins)
+    let fdels: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut fa, 0u64, 1u64)
+    log_ops(mut flog, fdels)
+    assert flog.ops.len() == 3u64
+    let fr: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    replay(mut fr, flog)
+    assert fibrine.text.FugueReplica.text(fr) == "b"
+}

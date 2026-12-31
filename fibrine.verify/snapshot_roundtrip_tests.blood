@@ -99,7 +99,10 @@ priv fn snap_gen_rga_pair(mut t: std.Tape) -> SnapRgaPair {
     if skip < base_ops.len() && t.pick(2u64) == 0u64 {
         match base_ops[skip] {
             fibrine.text.TextOp.Insert { id, .. } => {
-                fibrine.text.TextReplica.apply_op(mut b, fibrine.text.TextOp.Delete { target: id })
+                fibrine.text.TextReplica.apply_op(mut b, fibrine.text.TextOp.Delete {
+                    id: fibrine.core.OpId.new(9u32, 1u64, 1u64),
+                    target: id,
+                })
             },
             fibrine.text.TextOp.Delete { .. } => (),
         }
@@ -156,7 +159,10 @@ priv fn snap_gen_fugue_pair(mut t: std.Tape) -> SnapFuguePair {
     if skip < base_ops.len() && t.pick(2u64) == 0u64 {
         match base_ops[skip] {
             fibrine.text.FugueOp.Insert { id, .. } => {
-                fibrine.text.FugueReplica.apply_op(mut b, fibrine.text.FugueOp.Delete { target: id })
+                fibrine.text.FugueReplica.apply_op(mut b, fibrine.text.FugueOp.Delete {
+                    id: fibrine.core.OpId.new(9u32, 1u64, 1u64),
+                    target: id,
+                })
             },
             fibrine.text.FugueOp.Delete { .. } => (),
         }

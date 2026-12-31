@@ -30,7 +30,7 @@ pub struct FugueChar {
 @derive(Copy, Eq, Hash, Show)
 pub enum FugueOp {
     Insert { id: fibrine.core.OpId, left: Option<fibrine.core.OpId>, right: Option<fibrine.core.OpId>, ch: u32 }
-    Delete { target: fibrine.core.OpId }
+    Delete { id: fibrine.core.OpId, target: fibrine.core.OpId }
 }
 
 /// A Fugue sequence, always in canonical order.
@@ -291,7 +291,7 @@ pub fn Fugue.integrate(mut f: Fugue, c: FugueChar) {
 pub fn Fugue.apply(mut f: Fugue, op: FugueOp) {
     match op {
         FugueOp.Insert { id, left, right, ch } => Fugue.integrate(mut f, FugueChar { id: id, left: left, right: right, ch: ch, deleted: false }),
-        FugueOp.Delete { target } => {
+        FugueOp.Delete { target, .. } => {
             match fugue_index_of(f.chars, target) {
                 Option.Some(i) => {
                     f.chars[i].deleted = true
@@ -446,8 +446,11 @@ pub fn FugueReplica.delete(mut r: FugueReplica, at: u64, count: u64) -> Vec<Fugu
     while idx < r.fugue.chars.len() && ops.len() < count {
         if !r.fugue.chars[idx].deleted {
             if seen >= at {
+                r.clock = fibrine.core.Lamport.tick(mut r.clock)
+                r.seq += 1u64
+                let id: fibrine.core.OpId = fibrine.core.OpId.new(r.agent, r.clock.time, r.seq)
                 r.fugue.chars[idx].deleted = true
-                ops.push(FugueOp.Delete { target: r.fugue.chars[idx].id })
+                ops.push(FugueOp.Delete { id: id, target: r.fugue.chars[idx].id })
             }
             seen += 1u64
         }
@@ -463,8 +466,8 @@ pub fn FugueReplica.apply_op(mut r: FugueReplica, op: FugueOp) {
             r.clock = fibrine.core.Lamport.observe(mut r.clock, id.time)
             Fugue.apply(mut r.fugue, op)
         },
-        FugueOp.Delete { target } => {
-            r.clock = fibrine.core.Lamport.observe(mut r.clock, target.time)
+        FugueOp.Delete { id, .. } => {
+            r.clock = fibrine.core.Lamport.observe(mut r.clock, id.time)
             Fugue.apply(mut r.fugue, op)
         },
     }

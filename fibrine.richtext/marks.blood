@@ -170,8 +170,11 @@ pub fn RichText.delete(mut rt: RichText, at: u64, count: u64) -> Vec<fibrine.tex
         let c: fibrine.text.RgaChar = rt.rga.chars[idx]
         if !c.deleted {
             if seen >= at {
+                rt.clock = fibrine.core.Lamport.tick(mut rt.clock)
+                rt.seq += 1u64
+                let id: fibrine.core.OpId = fibrine.core.OpId.new(rt.agent, rt.clock.time, rt.seq)
                 rt.rga.chars[idx].deleted = true
-                ops.push(fibrine.text.TextOp.Delete { target: c.id })
+                ops.push(fibrine.text.TextOp.Delete { id: id, target: c.id })
             }
             seen += 1u64
         }
@@ -187,9 +190,9 @@ pub fn RichText.apply_op(mut rt: RichText, op: fibrine.text.TextOp) {
             rt.clock = fibrine.core.Lamport.observe(mut rt.clock, id.time)
             fibrine.text.Rga.integrate(mut rt.rga, fibrine.text.RgaChar { id: id, origin: origin, ch: ch, deleted: false })
         },
-        fibrine.text.TextOp.Delete { target } => {
+        fibrine.text.TextOp.Delete { id, .. } => {
             fibrine.text.Rga.apply(mut rt.rga, op)
-            rt.clock = fibrine.core.Lamport.observe(mut rt.clock, target.time)
+            rt.clock = fibrine.core.Lamport.observe(mut rt.clock, id.time)
         },
     }
 }

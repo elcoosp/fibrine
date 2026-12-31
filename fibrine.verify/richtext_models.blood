@@ -106,7 +106,10 @@ pub fn rtext_step(s: RichTextState, a: RichTextAct) -> Option<RichTextState> {
             let na: fibrine.richtext.RichText = s.a.clone()
             match rtext_node(node) {
                 fibrine.text.TextOp.Insert { id, .. } => {
-                    fibrine.richtext.RichText.apply_op(mut na, fibrine.text.TextOp.Delete { target: id })
+                    fibrine.richtext.RichText.apply_op(mut na, fibrine.text.TextOp.Delete {
+                        id: fibrine.core.OpId.new(3u32, 10u64 + node.to_u64(), 1u64),
+                        target: id,
+                    })
                 },
                 _ => (),
             }
@@ -116,7 +119,10 @@ pub fn rtext_step(s: RichTextState, a: RichTextAct) -> Option<RichTextState> {
             let nb: fibrine.richtext.RichText = s.b.clone()
             match rtext_node(node) {
                 fibrine.text.TextOp.Insert { id, .. } => {
-                    fibrine.richtext.RichText.apply_op(mut nb, fibrine.text.TextOp.Delete { target: id })
+                    fibrine.richtext.RichText.apply_op(mut nb, fibrine.text.TextOp.Delete {
+                        id: fibrine.core.OpId.new(4u32, 10u64 + node.to_u64(), 1u64),
+                        target: id,
+                    })
                 },
                 _ => (),
             }

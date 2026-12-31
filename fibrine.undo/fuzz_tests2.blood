@@ -257,7 +257,7 @@ test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (
                 let ids: Vec<fibrine.core.OpId> = []
                 for op in ops {
                     match op {
-                        fibrine.text.FugueOp.Delete { target } => {
+                        fibrine.text.FugueOp.Delete { target, .. } => {
                             ids.push(target)
                             fu2_set(mut cells, target, false, false)
                         },
@@ -291,7 +291,7 @@ test "undo fuzz2: seeded fugue undo/redo with remote merges and redo clearing" (
                 let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut rem, at, count)
                 for op in ops {
                     match op {
-                        fibrine.text.FugueOp.Delete { target } => fu2_set(mut rcells, target, false, false),
+                        fibrine.text.FugueOp.Delete { target, .. } => fu2_set(mut rcells, target, false, false),
                         _ => (),
                     }
                 }

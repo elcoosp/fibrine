@@ -98,7 +98,7 @@ test "rga: local delete and remote replay reach the same canonical state" {
 test "rga: a node whose id is tombstoned is born dead and clears the tombstone" {
     let r: Rga = Rga.new()
     let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, 1u64, 1u64)
-    Rga.apply(mut r, TextOp.Delete { target: id })
+    Rga.apply(mut r, TextOp.Delete { id: fibrine.core.OpId.new(2u32, 1u64, 1u64), target: id })
     assert r.tombstones.contains(id)
     assert r.tombstones.len() == 1u64
     Rga.integrate(mut r, RgaChar { id: id, origin: Option.None, ch: 97u32, deleted: false })

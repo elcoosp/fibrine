@@ -315,7 +315,7 @@ test "perf: fugue integrate fast path matches canonical under random origins" (s
         let kind: u64 = (s >> 33u64) % 5u64
         if kind == 4u64 && ids.len() > 0u64 {
             let t: u64 = (s >> 41u64) % ids.len()
-            Fugue.apply(mut f, FugueOp.Delete { target: ids[t] })
+            Fugue.apply(mut f, FugueOp.Delete { id: fibrine.core.OpId.new(2u32, step, step), target: ids[t] })
         } else {
             let id: fibrine.core.OpId = fibrine.core.OpId.new(1u32, (s >> 33u64) % 16u64, step)
             let left: Option<fibrine.core.OpId> = Option.None

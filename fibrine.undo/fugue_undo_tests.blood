@@ -47,7 +47,7 @@ test "undo: fugue restore clears the delete and redo marks dead without a tombst
     fibrine.text.FugueReplica.apply(mut r, dels)
     let bid: Option<fibrine.core.OpId> = Option.None
     for op in dels {
-        match op { fibrine.text.FugueOp.Delete { target } => bid = Option.Some(target), _ => () }
+        match op { fibrine.text.FugueOp.Delete { target, .. } => bid = Option.Some(target), _ => () }
     }
     let bid_v: fibrine.core.OpId = bid ?? fibrine.core.OpId.new(0u32, 0u64, 0u64)
     assert !r.fugue.tombstones.contains(bid_v)

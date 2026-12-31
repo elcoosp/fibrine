@@ -309,7 +309,11 @@ priv fn fzf_random_op(salt: u64, which: u64) -> fibrine.text.FugueOp {
     let seq: u64 = st[0]
     let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, time, seq)
     if which % 4u64 == 3u64 {
-        fibrine.text.FugueOp.Delete { target: id }
+        st[0] = fz_next(st[0])
+        let target: fibrine.core.OpId = fibrine.core.OpId.new(
+            (1u64 + (st[0] % 5u64)).to_u32(), st[0] >> 1u64, st[0] % 97u64,
+        )
+        fibrine.text.FugueOp.Delete { id: id, target: target }
     } else {
         st[0] = fz_next(st[0])
         let left: Option<fibrine.core.OpId> = if st[0] % 2u64 == 0u64 {
@@ -334,7 +338,7 @@ priv fn fzf_random_op(salt: u64, which: u64) -> fibrine.text.FugueOp {
 priv fn fzf_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
     match op {
         fibrine.text.FugueOp.Insert { id, .. } => id,
-        fibrine.text.FugueOp.Delete { target } => target,
+        fibrine.text.FugueOp.Delete { id, .. } => id,
     }
 }
 
@@ -342,7 +346,7 @@ priv fn fzf_id(op: fibrine.text.FugueOp) -> fibrine.core.OpId {
 priv fn fzt_id(op: fibrine.text.TextOp) -> fibrine.core.OpId {
     match op {
         fibrine.text.TextOp.Insert { id, .. } => id,
-        fibrine.text.TextOp.Delete { target } => target,
+        fibrine.text.TextOp.Delete { id, .. } => id,
     }
 }
 
@@ -357,7 +361,11 @@ priv fn fzt_random_op(salt: u64, which: u64) -> fibrine.text.TextOp {
     let seq: u64 = st[0]
     let id: fibrine.core.OpId = fibrine.core.OpId.new(agent, time, seq)
     if which % 4u64 == 3u64 {
-        fibrine.text.TextOp.Delete { target: id }
+        st[0] = fz_next(st[0])
+        let target: fibrine.core.OpId = fibrine.core.OpId.new(
+            (1u64 + (st[0] % 5u64)).to_u32(), st[0] >> 1u64, st[0] % 97u64,
+        )
+        fibrine.text.TextOp.Delete { id: id, target: target }
     } else {
         st[0] = fz_next(st[0])
         let origin: Option<fibrine.core.OpId> = if st[0] % 2u64 == 0u64 {

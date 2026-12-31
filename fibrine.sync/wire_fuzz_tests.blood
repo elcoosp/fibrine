@@ -339,7 +339,7 @@ test "wire hostile: Fugue frames reject bad tags, flags, truncation and trailing
     let del: Vec<u8> = [1u8, 7u8, 0u8, 0u8]
     assert fwh_fugue_status(rec, del) == "ok"
     let del_op: fibrine.text.FugueOp = decode_fugue_op(rec, del)?
-    assert del_op == fibrine.text.FugueOp.Delete { target: rec }
+    assert del_op == fibrine.text.FugueOp.Delete { id: rec, target: rec }
     assert encode_fugue_op(rec, del_op) == del
     for cut in 0..del.len() {
         let prefix: Vec<u8> = del.slice(0u64, cut)
@@ -393,7 +393,7 @@ test "wire hostile: RGA frames round-trip and reject bad tags, truncation and tr
     let del: Vec<u8> = [1u8, 7u8, 0u8, 0u8]
     assert fwh_text_status(rec, del) == "ok"
     let del_op: fibrine.text.TextOp = decode_text_op(rec, del)?
-    assert del_op == fibrine.text.TextOp.Delete { target: rec }
+    assert del_op == fibrine.text.TextOp.Delete { id: rec, target: rec }
     assert encode_text_op(rec, del_op) == del
     for cut in 0..del.len() {
         let prefix: Vec<u8> = del.slice(0u64, cut)

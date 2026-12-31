@@ -1,5 +1,5 @@
 /// fibrine.text — RGA sequence: one node per character, ordered by a deterministic integration
-/// rule. The operation set is `Insert { id, origin, ch }` and `Delete { target }`; a replica is a
+/// rule. The operation set is `Insert { id, origin, ch }` and `Delete { id, target }`; a replica is a
 /// list of nodes whose order is a pure function of the set of inserts it holds.
 ///
 /// Integration (RGA): a node is placed right after its origin, skipping the concurrent siblings
@@ -20,7 +20,7 @@ pub struct RgaChar {
 @derive(Copy, Eq, Hash, Show)
 pub enum TextOp {
     Insert { id: fibrine.core.OpId, origin: Option<fibrine.core.OpId>, ch: u32 }
-    Delete { target: fibrine.core.OpId }
+    Delete { id: fibrine.core.OpId, target: fibrine.core.OpId }
 }
 
 /// A character-level RGA sequence.
@@ -207,7 +207,7 @@ pub fn Rga.integrate(mut r: Rga, c: RgaChar) {
 pub fn Rga.apply(mut r: Rga, op: TextOp) {
     match op {
         TextOp.Insert { id, origin, ch } => Rga.integrate(mut r, RgaChar { id: id, origin: origin, ch: ch, deleted: false }),
-        TextOp.Delete { target } => {
+        TextOp.Delete { target, .. } => {
             match Rga.position(r, target) {
                 Option.Some(i) => {
                     r.chars[i].deleted = true
@@ -336,8 +336,11 @@ pub fn TextReplica.delete(mut r: TextReplica, at: u64, count: u64) -> Vec<TextOp
     while idx < r.rga.chars.len() && ops.len() < count {
         if !r.rga.chars[idx].deleted {
             if seen >= at {
+                r.clock = fibrine.core.Lamport.tick(mut r.clock)
+                r.seq += 1u64
+                let id: fibrine.core.OpId = fibrine.core.OpId.new(r.agent, r.clock.time, r.seq)
                 r.rga.chars[idx].deleted = true
-                ops.push(TextOp.Delete { target: r.rga.chars[idx].id })
+                ops.push(TextOp.Delete { id: id, target: r.rga.chars[idx].id })
             }
             seen += 1u64
         }
@@ -353,9 +356,9 @@ pub fn TextReplica.apply_op(mut r: TextReplica, op: TextOp) {
             r.clock = fibrine.core.Lamport.observe(mut r.clock, id.time)
             Rga.integrate(mut r.rga, RgaChar { id: id, origin: origin, ch: ch, deleted: false })
         },
-        TextOp.Delete { target } => {
+        TextOp.Delete { id, .. } => {
             Rga.apply(mut r.rga, op)
-            r.clock = fibrine.core.Lamport.observe(mut r.clock, target.time)
+            r.clock = fibrine.core.Lamport.observe(mut r.clock, id.time)
         },
     }
 }
