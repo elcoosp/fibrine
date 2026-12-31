@@ -4,6 +4,18 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Canonical tombstones: `tombstones` holds only ids deleted before their node arrived; a delete of
+  a present node just sets `deleted = true`, `integrate` clears the tombstone when the node
+  arrives (born dead), `merge` filters tombstones for present nodes, and `undo`/`redo` flip
+  `deleted` only. A local delete and its remote replay now reach identical state, `==` and
+  snapshot bytes.
+- A delete is an operation with its own `OpId`: `TextOp.Delete { id, target }` and
+  `FugueOp.Delete { id, target }`, minted from the replica clock by `TextReplica.delete`,
+  `FugueReplica.delete` and `RichText.delete`. Before, a delete was logged under its target's id
+  and `OpLog.append` dropped it when the insert of the same character was already there, so an
+  op log lost deletes (insert "ab" + delete "a" replayed as "ab"). Regression tests cover the
+  replay and the `encode_log` / FIBS round-trips.
+
 - Canonical tombstones in `fibrine.text` (`Rga` / `Fugue`): `tombstones` now contains only ids
   deleted before their node arrived. A delete for a node the replica holds just marks the node
   `deleted = true`; a node arriving with a pending tombstone is born dead and the tombstone is
