@@ -1,0 +1,258 @@
+/// fibrine.store — snapshot-based bootstrap handshake for text documents.
+///
+/// A receiver that is far behind announces its `StateVector`; the sender looks at its current
+/// state (an `Rga` or `Fugue`) and its op log, and answers with whichever canonical frame is
+/// smaller on the wire:
+///
+///  * **ops**: a normal `FIBW` sync message (`encode_sync_message`) carrying exactly the
+///    operations the receiver's state vector lacks;
+///  * **snapshot**: a `FIBB` envelope carrying the sender's state vector plus a canonical `FIBD`
+///    document whose `FIBS` snapshot is the sender's current state and whose suffix log holds the
+///    operations the receiver still lacks that the snapshot does not already represent (none for
+///    a snapshot of the current state).
+///
+/// Decision rule (byte-exact): the snapshot reply is chosen only when the encoded `FIBB` reply is
+/// strictly smaller than the encoded `FIBW` ops reply. Ties pick ops. `BootstrapPlan` reports both
+/// candidates and their components so a caller can log why.
+///
+/// `FIBB` layout (unsigned LEB128 varints, one contiguous buffer):
+///
+/// ```
+/// "FIBB" | version u8 (1) | clock_count uleb
+/// clocks  : clock_count × (agent uleb u32, seq uleb), strictly ascending by agent
+/// document: a canonical FIBD frame (FIBS snapshot + suffix FIBL log), snapshot non-empty
+/// ```
+///
+/// Every integer is a minimal varint, the clock table is strictly ascending by agent, the inner
+/// FIBD frame must be canonical and no trailing bytes are accepted, so
+/// `encode_bootstrap_reply(decode_bootstrap_reply(b)) == b` for every accepted `b`.
+namespace fibrine.store
+
+/// Which branch of the handshake the sender chose.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum BootstrapChoice {
+    Snapshot
+    Ops
+}
+
+/// A bootstrap reply: a snapshot document or a normal wire sync message.
+@derive(Eq, Hash, Show)
+pub enum BootstrapReply {
+    Snapshot { from_state: fibrine.sync.StateVector, document: Document }
+    Ops(fibrine.sync.SyncMessage)
+}
+
+/// A planned bootstrap: the reply to encode plus both candidate sizes in bytes.
+@derive(Eq, Hash, Show)
+pub struct BootstrapPlan {
+    pub reply: BootstrapReply
+    pub choice: BootstrapChoice
+    pub missing_ops: u64
+    pub snapshot_bytes: u64
+    pub suffix_bytes: u64
+    pub snapshot_reply_bytes: u64
+    pub ops_payload_bytes: u64
+    pub ops_framing_bytes: u64
+    pub ops_reply_bytes: u64
+}
+
+/// Append one unsigned LEB128 varint in its shortest form.
+priv fn bt_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// Read one canonical unsigned LEB128 varint at `at`, returning `(value, next_offset)`.
+priv fn bt_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { StoreError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail StoreError.Corrupt }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail StoreError.Corrupt }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail StoreError.Corrupt }
+    }
+    fail StoreError.Truncated
+}
+
+/// Encode a bootstrap reply: `FIBW` for the ops branch, `FIBB` for the snapshot branch.
+pub fn encode_bootstrap_reply(reply: BootstrapReply) -> Vec<u8> {
+    match reply {
+        BootstrapReply.Ops(msg) => fibrine.sync.encode_sync_message(msg),
+        BootstrapReply.Snapshot { from_state, document } => {
+            let out: Vec<u8> = []
+            out.push(0x46u8)
+            out.push(0x49u8)
+            out.push(0x42u8)
+            out.push(0x42u8)
+            out.push(1u8)
+            bt_put_uleb(mut out, from_state.clocks.len())
+            for c in from_state.clocks {
+                bt_put_uleb(mut out, c.agent.to_u64())
+                bt_put_uleb(mut out, c.seq)
+            }
+            let doc: Vec<u8> = encode_document(document.snapshot, document.log)
+            for b in doc { out.push(b) }
+            out
+        },
+    }
+}
+
+/// Decode a `FIBB` snapshot reply.
+priv fn bt_decode_snapshot(bytes: [u8]) -> BootstrapReply fails { StoreError } {
+    if bytes.len() < 6u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x42u8 {
+        fail StoreError.BadMagic
+    }
+    if bytes[4] != 1u8 { fail StoreError.BadVersion(bytes[4]) }
+    let (nclocks, at0) = bt_take_uleb(bytes, 5u64)?
+    if nclocks > 1024u64 { fail StoreError.Corrupt }
+    let clocks: Vec<fibrine.sync.AgentClock> = []
+    let at: u64 = at0
+    for i in 0..nclocks {
+        let (agent, at1) = bt_take_uleb(bytes, at)?
+        if agent > 0xffff_ffffu64 { fail StoreError.Corrupt }
+        if i > 0u64 && clocks[i - 1u64].agent.to_u64() >= agent { fail StoreError.Corrupt }
+        let (seq, at2) = bt_take_uleb(bytes, at1)?
+        clocks.push(fibrine.sync.AgentClock { agent: agent.to_u32(), seq: seq })
+        at = at2
+    }
+    if at >= bytes.len() { fail StoreError.Truncated }
+    let doc_bytes: Vec<u8> = []
+    for i in at..bytes.len() { doc_bytes.push(bytes[i]) }
+    let document: Document = decode_document(doc_bytes)?
+    if document.snapshot.len() == 0u64 { fail StoreError.Corrupt }
+    let reply: BootstrapReply = BootstrapReply.Snapshot {
+        from_state: fibrine.sync.StateVector { clocks: clocks },
+        document: document,
+    }
+    let all: Vec<u8> = []
+    for b in bytes { all.push(b) }
+    if encode_bootstrap_reply(reply) != all { fail StoreError.Corrupt }
+    reply
+}
+
+/// Decode a bootstrap reply, dispatching on the frame magic (`FIBW` ops, `FIBB` snapshot).
+pub fn decode_bootstrap_reply(bytes: [u8]) -> BootstrapReply fails { StoreError, fibrine.sync.WireError } {
+    if bytes.len() < 4u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 { fail StoreError.BadMagic }
+    if bytes[3] == 0x57u8 {
+        return BootstrapReply.Ops(fibrine.sync.decode_sync_message(bytes)?)
+    }
+    if bytes[3] == 0x42u8 {
+        return bt_decode_snapshot(bytes)?
+    }
+    fail StoreError.BadMagic
+}
+
+/// Plan a bootstrap from the sender's current state and op log for a receiver holding `receiver`.
+///
+/// The snapshot candidate wraps the sender's current state as a `FIBS` frame in a `FIBD`
+/// document; its suffix is empty because the snapshot already represents every operation the
+/// sender applied to reach that state. The ops candidate is the `FIBW` message carrying the
+/// operations the receiver's state vector lacks. The snapshot is chosen iff the encoded snapshot
+/// reply is strictly smaller than the encoded ops reply.
+pub fn plan_bootstrap(state: Snapshot, log: fibrine.sync.OpLog, receiver: fibrine.sync.StateVector) -> BootstrapPlan {
+    let from_state: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    let missing: Vec<fibrine.sync.OpRecord> = fibrine.sync.OpLog.since(log, receiver)
+
+    let snapshot: Vec<u8> = encode_snapshot(state)
+    let suffix: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let snapshot_bytes: u64 = snapshot.len()
+    let suffix_bytes: u64 = encode_log(suffix).len()
+    let document: Document = Document { snapshot: snapshot, log: suffix }
+    let snap_reply: BootstrapReply = BootstrapReply.Snapshot {
+        from_state: from_state.clone(),
+        document: document,
+    }
+    let snap_frame: Vec<u8> = encode_bootstrap_reply(snap_reply)
+
+    let ops_msg: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
+        from_state: from_state.clone(),
+        ops: missing.clone(),
+    }
+    let ops_frame: Vec<u8> = fibrine.sync.encode_sync_message(ops_msg)
+
+    let payload_bytes: u64 = 0u64
+    for r in missing { payload_bytes = payload_bytes + r.payload.len() }
+
+    let snapshot_reply_len: u64 = snap_frame.len()
+    let ops_reply_len: u64 = ops_frame.len()
+
+    let choose_snapshot: bool = snapshot_reply_len < ops_reply_len
+    let choice: BootstrapChoice = if choose_snapshot { BootstrapChoice.Snapshot } else { BootstrapChoice.Ops }
+    let reply: BootstrapReply = if choose_snapshot { snap_reply } else { BootstrapReply.Ops(ops_msg) }
+
+    BootstrapPlan {
+        reply: reply,
+        choice: choice,
+        missing_ops: missing.len(),
+        snapshot_bytes: snapshot_bytes,
+        suffix_bytes: suffix_bytes,
+        snapshot_reply_bytes: snapshot_reply_len,
+        ops_payload_bytes: payload_bytes,
+        ops_framing_bytes: ops_reply_len - payload_bytes,
+        ops_reply_bytes: ops_reply_len,
+    }
+}
+
+/// Apply a bootstrap reply to an RGA replica, its log and its state vector.
+///
+/// Snapshot branch: decode the FIBS state, merge it into the replica, replay the suffix log, and
+/// absorb the sender's state vector. Ops branch: replay the operations and absorb the sync
+/// message. In both cases the replica's text, ids and tombstones equal the sender's (for a stale
+/// receiver) and the state vector covers everything the reply carried.
+pub fn apply_bootstrap_rga(mut r: fibrine.text.TextReplica, mut log: fibrine.sync.OpLog, mut sv: fibrine.sync.StateVector, bytes: [u8]) fails { StoreError, fibrine.sync.WireError } {
+    match decode_bootstrap_reply(bytes)? {
+        BootstrapReply.Snapshot { from_state, document } => {
+            let state: fibrine.text.Rga = decode_rga_snapshot(document.snapshot)?
+            fibrine.text.TextReplica.merge_from(mut r, state)
+            fibrine.sync.replay_text(mut r, document.log)
+            fibrine.sync.absorb(mut log, fibrine.sync.SyncMessage { from_state: from_state.clone(), ops: document.log.ops.clone() })
+            for c in from_state.clocks {
+                fibrine.sync.StateVector.observe(mut sv, c.agent, c.seq)
+            }
+        },
+        BootstrapReply.Ops(msg) => {
+            fibrine.sync.replay_text(mut r, fibrine.sync.OpLog { ops: msg.ops.clone() })
+            fibrine.sync.absorb(mut log, msg)
+            for c in msg.from_state.clocks {
+                fibrine.sync.StateVector.observe(mut sv, c.agent, c.seq)
+            }
+        },
+    }
+}
+
+/// Apply a bootstrap reply to a Fugue replica, its log and its state vector.
+pub fn apply_bootstrap_fugue(mut r: fibrine.text.FugueReplica, mut log: fibrine.sync.OpLog, mut sv: fibrine.sync.StateVector, bytes: [u8]) fails { StoreError, fibrine.sync.WireError } {
+    match decode_bootstrap_reply(bytes)? {
+        BootstrapReply.Snapshot { from_state, document } => {
+            let state: fibrine.text.Fugue = decode_fugue_snapshot(document.snapshot)?
+            fibrine.text.FugueReplica.merge_from(mut r, state)
+            fibrine.sync.replay(mut r, document.log)
+            fibrine.sync.absorb(mut log, fibrine.sync.SyncMessage { from_state: from_state.clone(), ops: document.log.ops.clone() })
+            for c in from_state.clocks {
+                fibrine.sync.StateVector.observe(mut sv, c.agent, c.seq)
+            }
+        },
+        BootstrapReply.Ops(msg) => {
+            fibrine.sync.replay(mut r, fibrine.sync.OpLog { ops: msg.ops.clone() })
+            fibrine.sync.absorb(mut log, msg)
+            for c in msg.from_state.clocks {
+                fibrine.sync.StateVector.observe(mut sv, c.agent, c.seq)
+            }
+        },
+    }
+}

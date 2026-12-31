@@ -1,0 +1,384 @@
+namespace fibrine.store
+
+@overflow(wrap)
+priv fn bt_lcg(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn bt_is_snapshot(plan: BootstrapPlan) -> bool {
+    match plan.reply {
+        BootstrapReply.Snapshot { .. } => true,
+        BootstrapReply.Ops(_) => false,
+    }
+}
+
+priv fn bt_rga_sender(n: u64) -> (fibrine.text.TextReplica, fibrine.sync.OpLog) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let units: Vec<str> = ["a", "b", "c", "é", "→", "😀", "中", "z"]
+    let s: u64 = 17u64
+    for i in 0..n {
+        s = bt_lcg(s)
+        let at: u64 = (s >> 33u64) % (fibrine.text.TextReplica.len(r) + 1u64)
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, at, units[i % 8u64].clone())
+        fibrine.sync.log_text_ops(mut log, ops)
+    }
+    (r, log)
+}
+
+priv fn bt_fugue_sender(n: u64) -> (fibrine.text.FugueReplica, fibrine.sync.OpLog) {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let units: Vec<str> = ["a", "b", "c", "é", "→", "😀", "中", "z"]
+    let s: u64 = 23u64
+    for i in 0..n {
+        s = bt_lcg(s)
+        let at: u64 = (s >> 33u64) % (fibrine.text.FugueReplica.len(r) + 1u64)
+        let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, units[i % 8u64].clone())
+        fibrine.sync.log_ops(mut log, ops)
+    }
+    (r, log)
+}
+
+priv fn bt_rga_prefix(log: fibrine.sync.OpLog, k: u64) -> (fibrine.text.TextReplica, fibrine.sync.OpLog, fibrine.sync.StateVector) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let sub: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let i: u64 = 0u64
+    for rec in log.ops {
+        if i < k {
+            fibrine.sync.OpLog.append(mut sub, rec.id, rec.payload.clone())
+            i = i + 1u64
+        }
+    }
+    fibrine.sync.replay_text(mut r, sub)
+    let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(sub)
+    (r, sub, sv)
+}
+
+priv fn bt_fugue_prefix(log: fibrine.sync.OpLog, k: u64) -> (fibrine.text.FugueReplica, fibrine.sync.OpLog, fibrine.sync.StateVector) {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let sub: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let i: u64 = 0u64
+    for rec in log.ops {
+        if i < k {
+            fibrine.sync.OpLog.append(mut sub, rec.id, rec.payload.clone())
+            i = i + 1u64
+        }
+    }
+    fibrine.sync.replay(mut r, sub)
+    let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(sub)
+    (r, sub, sv)
+}
+
+priv fn bt_rga_random(seed: u64, steps: u64) -> (fibrine.text.TextReplica, fibrine.sync.OpLog) {
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "中"]
+    let s: u64 = seed
+    for i in 0..steps {
+        s = bt_lcg(s)
+        let len: u64 = fibrine.text.TextReplica.len(r)
+        if len > 0u64 && (s >> 40u64) % 4u64 == 0u64 {
+            let at: u64 = (s >> 17u64) % len
+            let count: u64 = 1u64 + (s >> 53u64) % 2u64
+            let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, at, count)
+            fibrine.sync.log_text_ops(mut log, ops)
+        } else {
+            let at: u64 = (s >> 17u64) % (len + 1u64)
+            let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, at, units[i % 6u64].clone())
+            fibrine.sync.log_text_ops(mut log, ops)
+        }
+    }
+    (r, log)
+}
+
+priv fn bt_fugue_random(seed: u64, steps: u64) -> (fibrine.text.FugueReplica, fibrine.sync.OpLog) {
+    let r: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "中"]
+    let s: u64 = seed
+    for i in 0..steps {
+        s = bt_lcg(s)
+        let len: u64 = fibrine.text.FugueReplica.len(r)
+        if len > 0u64 && (s >> 40u64) % 4u64 == 0u64 {
+            let at: u64 = (s >> 17u64) % len
+            let count: u64 = 1u64 + (s >> 53u64) % 2u64
+            let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.delete(mut r, at, count)
+            fibrine.sync.log_ops(mut log, ops)
+        } else {
+            let at: u64 = (s >> 17u64) % (len + 1u64)
+            let ops: Vec<fibrine.text.FugueOp> = fibrine.text.FugueReplica.insert(mut r, at, units[i % 6u64].clone())
+            fibrine.sync.log_ops(mut log, ops)
+        }
+    }
+    (r, log)
+}
+
+priv fn bt_status(bytes: [u8]) -> str {
+    try {
+        let _r: BootstrapReply = decode_bootstrap_reply(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+        fibrine.sync.WireError.Truncated => "wire-truncated",
+        fibrine.sync.WireError.TrailingBytes => "wire-trailing",
+        fibrine.sync.WireError.InvalidTag => "wire-invalid-tag",
+        fibrine.sync.WireError.InvalidOp => "wire-invalid-op",
+        fibrine.sync.WireError.Overlong => "wire-overlong",
+    }
+}
+
+test "bootstrap: snapshot chosen for a big divergence, ops for a small one" {
+    let (sender, log) = bt_rga_sender(1000u64)
+    let empty: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let big: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, empty)
+    assert big.choice == BootstrapChoice.Snapshot
+    assert bt_is_snapshot(big)
+    assert big.missing_ops == log.ops.len()
+    assert big.snapshot_reply_bytes < big.ops_reply_bytes
+    assert big.snapshot_bytes > 0u64
+    assert big.ops_payload_bytes > 0u64
+    assert big.ops_framing_bytes > 0u64
+    assert big.snapshot_reply_bytes == encode_bootstrap_reply(big.reply).len()
+
+    let big_ops: fibrine.sync.SyncMessage = fibrine.sync.SyncMessage {
+        from_state: fibrine.sync.OpLog.state_vector(log),
+        ops: log.ops.clone(),
+    }
+    assert big.ops_reply_bytes == fibrine.sync.encode_sync_message(big_ops).len()
+
+    let (_rx, _rxlog, rxsv) = bt_rga_prefix(log, log.ops.len() - 3u64)
+    let small: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, rxsv)
+    assert small.choice == BootstrapChoice.Ops
+    assert !bt_is_snapshot(small)
+    assert small.missing_ops == 3u64
+    assert small.ops_reply_bytes < small.snapshot_reply_bytes
+    assert small.ops_reply_bytes == encode_bootstrap_reply(small.reply).len()
+    assert small.snapshot_bytes > small.ops_reply_bytes
+}
+
+test "bootstrap: RGA receiver ends byte-identical after a snapshot bootstrap" {
+    let sender: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let ghost: fibrine.core.OpId = fibrine.core.OpId.new(9u32, 1u64, 1u64)
+    let ghost_del: fibrine.text.TextOp = fibrine.text.TextOp.Delete {
+        id: fibrine.core.OpId.new(1u32, 1u64, 1u64),
+        target: ghost,
+    }
+    fibrine.text.TextReplica.apply_op(mut sender, ghost_del)
+    fibrine.sync.log_text_ops(mut log, [ghost_del])
+    let units: Vec<str> = ["a", "b", "é", "→", "😀"]
+    for i in 0..120u64 {
+        let ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut sender, i % 7u64, units[i % 5u64].clone())
+        fibrine.sync.log_text_ops(mut log, ops)
+    }
+    let del: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut sender, 3u64, 4u64)
+    fibrine.sync.log_text_ops(mut log, del)
+
+    let rx: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let rxlog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let rxsv: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, rxsv)
+    assert plan.choice == BootstrapChoice.Snapshot
+    let bytes: Vec<u8> = encode_bootstrap_reply(plan.reply)
+    let decoded: BootstrapReply = decode_bootstrap_reply(bytes)?
+    assert decoded == plan.reply
+    assert encode_bootstrap_reply(decoded) == bytes
+    apply_bootstrap_rga(mut rx, mut rxlog, mut rxsv, bytes)?
+    assert rx.rga == sender.rga
+    assert rx.rga.tombstones == sender.rga.tombstones
+    assert rx.rga.tombstones.len() > 0u64
+    assert fibrine.text.TextReplica.text(rx) == fibrine.text.TextReplica.text(sender)
+    let sender_sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    assert rxsv == sender_sv
+    assert fibrine.sync.OpLog.since(log, rxsv).len() == 0u64
+}
+
+test "bootstrap: RGA receiver ends byte-identical after an ops bootstrap" {
+    let (sender, log) = bt_rga_sender(60u64)
+    let (rx, rxlog, rxsv) = bt_rga_prefix(log, 54u64)
+    let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, rxsv)
+    assert plan.choice == BootstrapChoice.Ops
+    let bytes: Vec<u8> = encode_bootstrap_reply(plan.reply)
+    assert decode_bootstrap_reply(bytes)? == plan.reply
+    apply_bootstrap_rga(mut rx, mut rxlog, mut rxsv, bytes)?
+    assert rx.rga == sender.rga
+    assert rx.rga.tombstones == sender.rga.tombstones
+    assert fibrine.text.TextReplica.text(rx) == fibrine.text.TextReplica.text(sender)
+    assert rxsv == fibrine.sync.OpLog.state_vector(log)
+    assert fibrine.sync.logs_equal(rxlog, log)
+    // A normal sync round right after the ops bootstrap has nothing left to send.
+    let a_log: fibrine.sync.OpLog = log.clone()
+    let b_log: fibrine.sync.OpLog = rxlog.clone()
+    let sent: Vec<u64> = fibrine.sync.sync_round(mut a_log, mut b_log)
+    assert sent[0] == 0u64 && sent[1] == 0u64
+    assert fibrine.sync.logs_equal(a_log, b_log)
+}
+
+test "bootstrap: Fugue receiver ends byte-identical for both strategies" {
+    let (sender, log) = bt_fugue_sender(150u64)
+    let rx: fibrine.text.FugueReplica = fibrine.text.FugueReplica.new(2u32)
+    let rxlog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let rxsv: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let snap_plan: BootstrapPlan = plan_bootstrap(Snapshot.Fugue(sender.fugue.clone()), log, rxsv)
+    assert snap_plan.choice == BootstrapChoice.Snapshot
+    let snap_bytes: Vec<u8> = encode_bootstrap_reply(snap_plan.reply)
+    assert decode_bootstrap_reply(snap_bytes)? == snap_plan.reply
+    apply_bootstrap_fugue(mut rx, mut rxlog, mut rxsv, snap_bytes)?
+    assert rx.fugue == sender.fugue
+    assert rx.fugue.tombstones == sender.fugue.tombstones
+    assert fibrine.text.FugueReplica.text(rx) == fibrine.text.FugueReplica.text(sender)
+    assert rxsv == fibrine.sync.OpLog.state_vector(log)
+    assert fibrine.sync.OpLog.since(log, rxsv).len() == 0u64
+
+    let (s2, l2) = bt_fugue_sender(40u64)
+    let (rx2, rxlog2, rxsv2) = bt_fugue_prefix(l2, 37u64)
+    let ops_plan: BootstrapPlan = plan_bootstrap(Snapshot.Fugue(s2.fugue.clone()), l2, rxsv2)
+    assert ops_plan.choice == BootstrapChoice.Ops
+    let ops_bytes: Vec<u8> = encode_bootstrap_reply(ops_plan.reply)
+    apply_bootstrap_fugue(mut rx2, mut rxlog2, mut rxsv2, ops_bytes)?
+    assert rx2.fugue == s2.fugue
+    assert fibrine.text.FugueReplica.text(rx2) == fibrine.text.FugueReplica.text(s2)
+    assert rxsv2 == fibrine.sync.OpLog.state_vector(l2)
+    let a_log: fibrine.sync.OpLog = l2.clone()
+    let b_log: fibrine.sync.OpLog = rxlog2.clone()
+    let sent: Vec<u64> = fibrine.sync.sync_round(mut a_log, mut b_log)
+    assert sent[0] == 0u64 && sent[1] == 0u64
+}
+
+test "bootstrap: a snapshot bootstrap merges into an existing replica" {
+    let (sender, log) = bt_rga_sender(200u64)
+    let local: fibrine.text.TextReplica = fibrine.text.TextReplica.new(7u32)
+    let local_ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut local, 0u64, "local-")
+    let local_log: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    fibrine.sync.log_text_ops(mut local_log, local_ops)
+    let expected: fibrine.text.Rga = fibrine.text.Rga.merge(sender.rga, local.rga)
+    let rxsv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(local_log)
+    let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, rxsv)
+    assert plan.choice == BootstrapChoice.Snapshot
+    let bytes: Vec<u8> = encode_bootstrap_reply(plan.reply)
+    apply_bootstrap_rga(mut local, mut local_log, mut rxsv, bytes)?
+    assert local.rga == expected
+    assert local.rga.chars.len() == sender.rga.chars.len() + 6u64
+    assert fibrine.text.TextReplica.text(local).contains("local-")
+    let sender_sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    assert fibrine.sync.StateVector.get(rxsv, 1u32) == fibrine.sync.StateVector.get(sender_sv, 1u32)
+    assert fibrine.sync.StateVector.get(rxsv, 7u32) == 6u64
+}
+
+test "bootstrap: a snapshot for the wrong CRDT is rejected" {
+    let (sender, log) = bt_fugue_sender(40u64)
+    let doc: Document = Document { snapshot: encode_fugue_snapshot(sender.fugue), log: fibrine.sync.OpLog.new() }
+    let reply: BootstrapReply = BootstrapReply.Snapshot {
+        from_state: fibrine.sync.OpLog.state_vector(log),
+        document: doc,
+    }
+    let bytes: Vec<u8> = encode_bootstrap_reply(reply)
+    let rx: fibrine.text.TextReplica = fibrine.text.TextReplica.new(2u32)
+    let rxlog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let rxsv: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let outcome: str = try {
+        apply_bootstrap_rga(mut rx, mut rxlog, mut rxsv, bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+        fibrine.sync.WireError.Truncated => "wire-truncated",
+        fibrine.sync.WireError.TrailingBytes => "wire-trailing",
+        fibrine.sync.WireError.InvalidTag => "wire-invalid-tag",
+        fibrine.sync.WireError.InvalidOp => "wire-invalid-op",
+        fibrine.sync.WireError.Overlong => "wire-overlong",
+    }
+    assert outcome == "corrupt"
+}
+
+test "bootstrap: malformed replies are rejected with a typed error" {
+    let (sender, log) = bt_rga_sender(30u64)
+    let snap_plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, fibrine.sync.StateVector.new())
+    assert snap_plan.choice == BootstrapChoice.Snapshot
+    let snap_bytes: Vec<u8> = encode_bootstrap_reply(snap_plan.reply)
+    for cut in 0..snap_bytes.len() {
+        let p: Vec<u8> = snap_bytes.slice(0u64, cut)
+        assert bt_status(p) != "ok"
+    }
+    let bad_magic: Vec<u8> = snap_bytes.clone()
+    bad_magic[0] = bad_magic[0] ^ 1u8
+    assert bt_status(bad_magic) == "bad-magic"
+    let bad_ver: Vec<u8> = snap_bytes.clone()
+    bad_ver[4] = 2u8
+    assert bt_status(bad_ver) == "bad-version"
+    let extra: Vec<u8> = snap_bytes.clone()
+    extra.push(0u8)
+    assert bt_status(extra) == "trailing"
+    assert bt_status([0x46u8, 0x49u8, 0x42u8, 0x42u8, 1u8, 0x80u8, 0x00u8, 0x46u8, 0x49u8, 0x42u8, 0x44u8, 1u8]) == "corrupt"
+    assert bt_status([0x46u8, 0x49u8]) == "truncated"
+    assert bt_status([0x58u8, 0x49u8, 0x42u8, 0x57u8, 2u8]) == "bad-magic"
+
+    let empty_doc: Document = Document { snapshot: [], log: fibrine.sync.OpLog.new() }
+    let empty_reply: BootstrapReply = BootstrapReply.Snapshot {
+        from_state: fibrine.sync.StateVector.new(),
+        document: empty_doc,
+    }
+    assert bt_status(encode_bootstrap_reply(empty_reply)) == "corrupt"
+
+    let (sender2, log2) = bt_rga_sender(30u64)
+    let (_r, _rl, sv2) = bt_rga_prefix(log2, 27u64)
+    let ops_plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender2.rga.clone()), log2, sv2)
+    assert ops_plan.choice == BootstrapChoice.Ops
+    let ops_bytes: Vec<u8> = encode_bootstrap_reply(ops_plan.reply)
+    for cut in 0..ops_bytes.len() {
+        let p: Vec<u8> = ops_bytes.slice(0u64, cut)
+        assert bt_status(p) != "ok"
+    }
+    let bad_tag: Vec<u8> = ops_bytes.clone()
+    bad_tag[4] = 9u8
+    assert bt_status(bad_tag) == "wire-invalid-tag"
+    let ops_extra: Vec<u8> = ops_bytes.clone()
+    ops_extra.push(0u8)
+    assert bt_status(ops_extra) == "wire-trailing"
+}
+
+test "bootstrap: seeded random replica bootstraps from a random log/state mix" (seed: u64) {
+    let base: u64 = bt_lcg(seed + 101u64)
+    for trial in 0..6u64 {
+        let t: u64 = bt_lcg(base + trial * 7919u64)
+        let steps: u64 = 12u64 + (t % 24u64)
+        let cut: u64 = if (t >> 12u64) % 3u64 == 0u64 { 0u64 } else { (t >> 24u64) % (steps + 1u64) }
+        if (t >> 40u64) % 2u64 == 0u64 {
+            let (sender, log) = bt_rga_random(t, steps)
+            let (rx, rxlog, rxsv) = bt_rga_prefix(log, cut)
+            let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), log, rxsv)
+            let bytes: Vec<u8> = encode_bootstrap_reply(plan.reply)
+            let decoded: BootstrapReply = decode_bootstrap_reply(bytes)?
+            assert decoded == plan.reply
+            assert encode_bootstrap_reply(decoded) == bytes
+            apply_bootstrap_rga(mut rx, mut rxlog, mut rxsv, bytes)?
+            assert rx.rga == sender.rga
+            assert rx.rga.tombstones == sender.rga.tombstones
+            assert fibrine.text.TextReplica.text(rx) == fibrine.text.TextReplica.text(sender)
+            assert rxsv == fibrine.sync.OpLog.state_vector(log)
+            assert fibrine.sync.OpLog.since(log, rxsv).len() == 0u64
+        } else {
+            let (sender, log) = bt_fugue_random(t, steps)
+            let (rx, rxlog, rxsv) = bt_fugue_prefix(log, cut)
+            let plan: BootstrapPlan = plan_bootstrap(Snapshot.Fugue(sender.fugue.clone()), log, rxsv)
+            let bytes: Vec<u8> = encode_bootstrap_reply(plan.reply)
+            let decoded: BootstrapReply = decode_bootstrap_reply(bytes)?
+            assert decoded == plan.reply
+            assert encode_bootstrap_reply(decoded) == bytes
+            apply_bootstrap_fugue(mut rx, mut rxlog, mut rxsv, bytes)?
+            assert rx.fugue == sender.fugue
+            assert rx.fugue.tombstones == sender.fugue.tombstones
+            assert fibrine.text.FugueReplica.text(rx) == fibrine.text.FugueReplica.text(sender)
+            assert rxsv == fibrine.sync.OpLog.state_vector(log)
+            assert fibrine.sync.OpLog.since(log, rxsv).len() == 0u64
+        }
+    }
+}
