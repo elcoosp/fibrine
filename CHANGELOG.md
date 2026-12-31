@@ -4,6 +4,15 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Snapshot-based bootstrap handshake (`fibrine.store/bootstrap.blood`): `plan_bootstrap` picks
+  between a `FIBW` ops reply and a `FIBB`-wrapped `FIBD` snapshot reply by encoded byte size
+  (snapshot iff strictly smaller), reporting both candidate sizes in `BootstrapPlan`.
+  `encode_bootstrap_reply` / `decode_bootstrap_reply` reuse the canonical `FIBW`/`FIBD`/`FIBS`
+  frames; `apply_bootstrap_rga` / `apply_bootstrap_fugue` merge a snapshot into a replica and
+  replay its suffix, advancing the receiver's state vector to cover the sender's log. For a
+  1000-char RGA divergence: 6 701 B snapshot reply vs 11 243 B ops reply; a 3-op divergence is
+  51 B of ops.
+
 - Toolchain pin raised to Blood 0.0.29: `blood rewrite --to 0.0.29` changed no sources, `blood pkg
   update` re-locked the seven `pkg` entries to `e81cbcb1b714`, and the documented pins (README badge,
   requires line, CI installer URLs, `ARCHITECTURE.md`, `STATUS.md`, `CONTRIBUTING.md`, `AGENTS.md`,
