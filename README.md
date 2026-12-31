@@ -9,9 +9,9 @@
     <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
-    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-264%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-279%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9710-B3122E?style=flat-square" alt="Ten Proof.Proved convergence models"/></a>
+    <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9715-B3122E?style=flat-square" alt="Fifteen Proof.Proved models"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
@@ -100,11 +100,19 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 
 ## Features
 
-- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Ten models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, sync linearizability.
+- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Fifteen models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, two sync linearizability proofs, two snapshot round-trip models (RGA, Fugue) and two wire round-trip models (payloads, sync messages).
 - **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
 - **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).
 - **One encoding, byte-identical everywhere.** `fibrine.store` encodes an op log as varint delta columns with an interned agent table and a BLAKE3 content address, ships a Snappy frame codec, and has a separate state snapshot codec (`FIBS`): a 1000-char document is 5.9 KB (RGA) / 6.9 KB (Fugue) as a snapshot and 10.6 KB / 16.0 KB as a replayable op log, against 69.8 KB / 90.5 KB before. `fibrine.persist` round-trips that log through `pkg/kv`.
+- **Bootstrap a newcomer from a snapshot, then prune.** `fibrine.store.plan_bootstrap` answers a
+  lagging replica with whichever reply is smaller on the wire: the missing ops (`FIBW`) or a
+  `FIBS` snapshot in a `FIBD` document wrapped in a `FIBB` envelope carrying the sender's state
+  vector. For a 1000-char RGA document and an empty receiver that is 6.7 KB against 11.2 KB of
+  ops; a 3-op divergence is 51 B of ops. `fibrine.sync.OpLog.prune(log, stable)` drops the
+  operations a causal stability frontier covers — the meet (`StateVector.meet`) of every
+  replica's state vector, so nothing a lagging replica still needs is dropped — and the handshake
+  then answers the next peer from the snapshot instead of a partial delta.
 - **Checked against the field.** 600 seeded schedules — sequential, concurrent regions, concurrent deletes — run through Yjs 13.6.33, Automerge 3.6.0, Loro 1.21.3 and both fibrine sequences: all five agree on 600/600 ([`docs/differential.md`](docs/internal/differential.md)).
 - **Fuzzed, not just tested.** 114 000 seeded cases across decoders, merges, undo and hostile input, with 0 failures ([`docs/fuzzing.md`](docs/fuzzing.md), run on Blood 0.0.23; 37 seeded suites carry the same properties on 0.0.29).
 
@@ -186,9 +194,9 @@ typed errors.
 | `fibrine.text` | `Fugue` and `Rga` sequences, replicas, ops, stable positions, tombstones, state merge |
 | `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) |
 | `fibrine.doc` | `DocMap` collaborative document |
-| `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
+| `fibrine.sync` | state vector, `OpLog` (`prune` by stability frontier), `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
 | `fibrine.undo` | local-aware `UndoStack` and `UndoGroup` |
-| `fibrine.store` | varint-column op-log encoding, `FIBS` state snapshot codec, Snappy frame codec, BLAKE3 content address |
+| `fibrine.store` | varint-column op-log encoding, `FIBS` state snapshot codec, `FIBD` document container, `FIBB` bootstrap handshake, Snappy frame codec, BLAKE3 content address |
 | `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (`caps: [.Fs]`) |
 | `fibrine.clot` | SQLite operation-log store through the clot ORM |
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |

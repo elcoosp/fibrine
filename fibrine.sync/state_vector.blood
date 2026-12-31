@@ -64,6 +64,18 @@ pub fn StateVector.merge(a: StateVector, b: StateVector) -> StateVector {
     out
 }
 
+/// Pointwise minimum of two state vectors: the operations both vectors cover. The meet of every
+/// replica's state vector is the causal stability frontier — every replica has seen everything it
+/// covers — and it is the argument `OpLog.prune` takes.
+pub fn StateVector.meet(a: StateVector, b: StateVector) -> StateVector {
+    let out: StateVector = StateVector.new()
+    for c in a.clocks {
+        let n: u64 = StateVector.get(b, c.agent)
+        if n > 0u64 { StateVector.observe(mut out, c.agent, if n < c.seq { n } else { c.seq }) }
+    }
+    out
+}
+
 /// Whether `id` is covered by the vector.
 pub fn StateVector.covers(sv: StateVector, id: fibrine.core.OpId) -> bool {
     id.seq <= StateVector.get(sv, id.agent)
@@ -139,6 +151,48 @@ pub fn OpLog.since(log: OpLog, remote: StateVector) -> Vec<OpRecord> {
         }
     }
     out
+}
+
+/// Drop every operation the stability frontier `stable` covers, keeping the remaining records in
+/// canonical order; returns the number of records dropped.
+///
+/// `stable` is the meet (`StateVector.meet`) of every replica's state vector — the causal
+/// stability frontier: every replica has seen every operation it covers, so no replica can ask
+/// for one of them again. Taking the join instead would prune operations a lagging replica still
+/// needs. A pruned log is no longer a complete source for its replica's state
+/// (`OpLog.is_complete(pruned, sv)` is false), which is what `fibrine.store.plan_bootstrap`
+/// reads: it answers a peer behind the frontier with a snapshot instead of an ops delta.
+pub fn OpLog.prune(mut log: OpLog, stable: StateVector) -> u64 {
+    let kept: Vec<OpRecord> = []
+    let dropped: u64 = 0u64
+    for r in log.ops {
+        if StateVector.covers(stable, r.id) {
+            dropped = dropped + 1u64
+        } else {
+            kept.push(OpRecord { id: r.id, payload: r.payload.clone() })
+        }
+    }
+    if dropped > 0u64 { log.ops = kept }
+    dropped
+}
+
+/// Whether `log` holds every operation `sv` covers, with no gaps: each agent in `sv` has exactly
+/// `sv.get(agent)` records and every record is covered by `sv`.
+///
+/// Comparing `OpLog.state_vector(log) == sv` is not enough: a pruned log keeps its agents' newest
+/// records, so the state vector is unchanged while the covered prefix is gone.
+pub fn OpLog.is_complete(log: OpLog, sv: StateVector) -> bool {
+    for c in sv.clocks {
+        let n: u64 = 0u64
+        for r in log.ops {
+            if r.id.agent == c.agent { n = n + 1u64 }
+        }
+        if n != c.seq { return false }
+    }
+    for r in log.ops {
+        if !StateVector.covers(sv, r.id) { return false }
+    }
+    true
 }
 
 /// Merge two logs: the union of their operations, deduplicated by id and sorted. Both inputs are

@@ -4,6 +4,13 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- Log compaction: `fibrine.sync.OpLog.prune(log, stable)` drops the operations a causal stability
+  frontier covers — the meet (`StateVector.meet`) of every replica's state vector, i.e. what every
+  replica has seen — and returns how many went, keeping the rest canonical.
+  `OpLog.is_complete(log, sv)` reports whether a log still holds a gap-free copy of everything `sv`
+  covers (a state-vector comparison is not enough: a pruned log keeps its agents' newest records),
+  so `plan_bootstrap` answers the next peer with a snapshot instead of a partial delta.
+
 - Snapshot-based bootstrap handshake (`fibrine.store/bootstrap.blood`): `plan_bootstrap` picks
   between a `FIBW` ops reply and a `FIBB`-wrapped `FIBD` snapshot reply by encoded byte size
   (snapshot iff strictly smaller), reporting both candidate sizes in `BootstrapPlan`.

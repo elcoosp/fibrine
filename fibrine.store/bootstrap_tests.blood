@@ -451,3 +451,44 @@ test "bootstrap: an ops reply with an undecodable payload fails instead of apply
     assert rxlog.ops.len() == 57u64
     assert bytes.len() > 0u64
 }
+
+test "bootstrap: a pruned log answers the next peer with a snapshot" {
+    let (sender, log) = bt_rga_sender(300u64)
+    let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    // Prune with a frontier one operation behind the head: the newest record stays, so the log's
+    // own state vector still equals the sender's and only the gap reveals the missing prefix.
+    let behind: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    fibrine.sync.StateVector.observe(mut behind, 1u32, log.ops.len() - 1u64)
+    let pruned: fibrine.sync.OpLog = log.clone()
+    assert fibrine.sync.OpLog.prune(mut pruned, behind) == log.ops.len() - 1u64
+    assert pruned.ops.len() == 1u64
+    assert fibrine.sync.OpLog.state_vector(pruned) == sv
+    assert !fibrine.sync.OpLog.is_complete(pruned, sv)
+
+    let peer: fibrine.text.TextReplica = fibrine.text.TextReplica.new(4u32)
+    let peerlog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let peersv: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), pruned, sv, peersv)
+    assert !plan.log_complete
+    assert plan.choice == BootstrapChoice.Snapshot
+    apply_bootstrap_rga(mut peer, mut peerlog, mut peersv, encode_bootstrap_reply(plan.reply))?
+    assert peer.rga == sender.rga
+    assert fibrine.text.TextReplica.text(peer) == fibrine.text.TextReplica.text(sender)
+    assert peersv == sv
+}
+
+test "bootstrap: a fully pruned log still answers the next peer with a snapshot" {
+    let (sender, log) = bt_rga_sender(120u64)
+    let sv: fibrine.sync.StateVector = fibrine.sync.OpLog.state_vector(log)
+    let pruned: fibrine.sync.OpLog = log.clone()
+    assert fibrine.sync.OpLog.prune(mut pruned, sv) == log.ops.len()
+    assert pruned.ops.len() == 0u64
+    let peer: fibrine.text.TextReplica = fibrine.text.TextReplica.new(4u32)
+    let peerlog: fibrine.sync.OpLog = fibrine.sync.OpLog.new()
+    let peersv: fibrine.sync.StateVector = fibrine.sync.StateVector.new()
+    let plan: BootstrapPlan = plan_bootstrap(Snapshot.Rga(sender.rga.clone()), pruned, sv, peersv)
+    assert !plan.log_complete
+    assert plan.choice == BootstrapChoice.Snapshot
+    apply_bootstrap_rga(mut peer, mut peerlog, mut peersv, encode_bootstrap_reply(plan.reply))?
+    assert peer.rga == sender.rga
+}

@@ -149,6 +149,11 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
   or when the encoded `FIBB` reply is strictly smaller than the encoded `FIBW` ops reply. Ties pick
   ops. For a 1000-character RGA document and an empty receiver that is 6 701 B (6 678 B `FIBS`)
   against 11 243 B of ops; a 3-op divergence is 51 B of ops against the same 6 701 B snapshot.
+- Compaction: `fibrine.sync.OpLog.prune(mut log, stable)` drops every operation a causal stability
+  frontier covers. Build that frontier with the meet of the replicas' state vectors
+  (`StateVector.meet`), never the join: only what *every* replica has seen is safe to drop. The log
+  is a partial source afterwards, so the handshake above answers the next newcomer with a snapshot;
+  `OpLog.is_complete(log, sv)` is how `plan_bootstrap` tells (its `log_complete` flag).
 - `fibrine.store.decode_bootstrap_reply` dispatches on the frame magic (`FIBW` vs `FIBB`) and
   rejects malformed frames with the typed `StoreError` / `fibrine.sync.WireError`; `FIBB` is
   canonical (minimal varints, ascending clocks, canonical inner `FIBD`, no trailing bytes).

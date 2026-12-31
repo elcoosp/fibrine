@@ -12,8 +12,9 @@
 ///    a snapshot of the current state).
 ///
 /// Decision rule (byte-exact): the snapshot reply is chosen when the sender's op log is not a
-/// complete source for its state (`OpLog.state_vector(log) != sv`, which is what a receiver of a
-/// previous snapshot bootstrap holds), or when the encoded `FIBB` reply is strictly smaller than
+/// complete source for its state (`OpLog.is_complete(log, sv)` is false, which is what a receiver
+/// of a previous snapshot bootstrap or a pruned log holds), or when the encoded `FIBB` reply is
+/// strictly smaller than
 /// the encoded `FIBW` ops reply. Ties pick ops. `BootstrapPlan` reports both candidates and their
 /// components so a caller can log why.
 ///
@@ -170,12 +171,13 @@ pub fn decode_bootstrap_reply(bytes: [u8]) -> BootstrapReply fails { StoreError,
 /// document; its suffix is empty because the snapshot already represents every operation the
 /// sender applied to reach that state. The ops candidate is the `FIBW` message carrying the
 /// operations the receiver's state vector lacks — but only when `log` is a complete source for
-/// the state (`OpLog.state_vector(log) == sv`). A replica bootstrapped from a snapshot holds the
-/// state and the sender's state vector with no op history, so its ops candidate would carry
-/// only its own later edits; such a replica answers with a snapshot (`log_complete == false`).
+/// the state (`OpLog.is_complete(log, sv)`). A replica bootstrapped from a snapshot, or one whose
+/// log was pruned by a stability frontier, holds fewer records than its state vector covers, so
+/// its ops candidate would carry only part of its state; such a replica answers with a snapshot
+/// (`log_complete == false`).
 pub fn plan_bootstrap(state: Snapshot, log: fibrine.sync.OpLog, sv: fibrine.sync.StateVector, receiver: fibrine.sync.StateVector) -> BootstrapPlan {
     let from_state: fibrine.sync.StateVector = sv.clone()
-    let log_complete: bool = fibrine.sync.OpLog.state_vector(log) == sv
+    let log_complete: bool = fibrine.sync.OpLog.is_complete(log, sv)
     let missing: Vec<fibrine.sync.OpRecord> = fibrine.sync.OpLog.since(log, receiver)
 
     let snapshot: Vec<u8> = encode_snapshot(state)

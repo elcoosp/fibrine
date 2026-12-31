@@ -47,7 +47,7 @@ waves:
     title: "fibrine.store + wasm"
     depends_on: ["W2", "W3", "W4", "W5"]
     gate: "encode/decode canonical byte-identity; wasm build"
-    status: "partial"
+    status: "done"
   - id: "W7"
     days: 4
     title: "proofs, differential, chaos, bench"
@@ -107,13 +107,13 @@ waves:
 - Local-aware undo/redo over text edits (insert tombstoned, delete restored).
 - Remaining: snapshot/time travel over the op log.
 
-### W6 — `fibrine.store` + wasm (4 j) — **partial**
+### W6 — `fibrine.store` + wasm (4 j) — **done**
 
-- Done: columnar SoA op-log encoding, canonical round-trip, BLAKE3 content address, strict decode;
-  `fibrine.wasm` wasm32 build (cdylib + wasip1) running the two-replica convergence demo.
-- Remaining: `pkg/kv` persistence driver (blocked on capability escalation: `kv` needs `.Fs` and
-  `fibrine.verify` depends on `fibrine.store` with `caps: []`; a separate `fibrine.persist`
-  package with `caps: [.Fs]` or a test-only dep is the clean fix).
+- Columnar SoA op-log encoding (v2: agent table + varint delta columns), canonical round-trip,
+  BLAKE3 content address, strict decode; `FIBS` snapshot, `FIBD` container, `FIBB` bootstrap
+  handshake; `fibrine.persist` (`caps: [.Fs]`) over `pkg/kv`; `fibrine.wasm` wasm32 build
+  (cdylib + wasip1) running the two-replica convergence demo.
+- Remaining (perf): rope/b-tree storage for O(log n) edits.
 
 ### W7 — proofs, differential, chaos, bench (4 j) — **done** (external mines open)
 
@@ -126,9 +126,10 @@ waves:
 
 ### W8 — perf, docs, distribution (2 j) — **partial**
 
-- Done: `README.md` 5-line example, `ARCHITECTURE.md`, `ROADMAP.md`, `CLAIMS.md`,
-  `blood-resource.json`, MIT OR Apache-2.0, CI.
-- Remaining: bench numbers published, `awesome-blood` PR, HOL badge, WASM demo.
+- `README.md` 5-line example, `ARCHITECTURE.md`, `ROADMAP.md`, `CLAIMS.md`,
+  `blood-resource.json`, MIT OR Apache-2.0, CI, quantised bench numbers and the ABBA differential
+  against Yjs / Automerge / Loro, WASM demo page.
+- Remaining (external): `awesome-blood` listing, an HOL page.
 
 ## DAG
 

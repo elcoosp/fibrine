@@ -18,6 +18,8 @@ Every claim below names where it is checked. A claim without a check is not made
 | Sync wire economy: a one-op divergence on a 200-op log sends 1 leaf | `fibrine.sync` test `wire economy` | tested |
 | Audit: an operation's Merkle inclusion proof verifies against its agent head; tampered payload/index/proof rejected | `fibrine.sync/audit_tests.blood` (7 tests) | tested |
 | Fuzz campaign: 34 seeded suites, 114 000 cases, 0 failures (Blood 0.0.23); `blood test --seeds 0:20` on 0.0.26: 37 seeded tests, 740 cases, 0 failures | `docs/fuzzing.md`, `blood test --seeds 0:20` | tested |
+| Snapshot bootstrap: a lagging replica bootstraps from a `FIBB` snapshot reply or a `FIBW` ops reply, whichever is smaller, and ends byte-identical to the sender; a replica whose log is not a complete source for its state answers with a snapshot | `fibrine.store/bootstrap_tests.blood` (12 tests, seeded mix) | tested |
+| Log compaction: `OpLog.prune(log, stable)` drops exactly the records a causal stability frontier (the meet of the replicas' state vectors) covers, keeps the rest canonical, and a pruned log answers a newcomer with a snapshot (`OpLog.is_complete` false on a gap) | `fibrine.sync` `prune:` test + `fibrine.store` `pruned log` test | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |
 | Compressed codec: `encode_log_compressed` / `decode_log_compressed` (Snappy) round-trips the canonical bytes and rejects malformed frames | `fibrine.store/compress_tests.blood` | tested |

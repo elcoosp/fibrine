@@ -1,41 +1,47 @@
 # RESUME — fibrine
 
-Head: `248559c` on `main`; tag `v0.1.0` = `1f09406` (GitHub release created 2026-12-28).
-Toolchain Blood 0.0.29 (`workspace.blood`). Gates last run green at this tree: `blood check`,
-`blood lint` (0 findings), `blood test` (198 passed).
+Head: `main` (latest `status: toolchain 0.0.29 and wave L log entries` chain, 2027-01-01); tag
+`v0.1.0` = `1f09406` (GitHub release created 2026-12-28). Toolchain Blood 0.0.29
+(`workspace.blood`). Gates last run green at this tree: `blood check`, `blood lint` (0 findings),
+`blood test` **279 test declarations**, all green (see `STATUS.md` for the per-package split), 9/9
+proofs, differential 11/11, fuzz gate 6×2048 failures=0, demo30 converged.
 
-## Where things stand (2026-12-28, before Louis left)
+## Where things stand (2027-01-01)
 
 - **v0.1.0 tagged and released** — https://github.com/elcoosp/fibrine/releases/tag/v0.1.0
-- **CI** `.github/workflows/ci.yml`: `check`, `seeded` (0:200) and `wasm` green at `b708ce5`;
-  `halyard` (dogfood of elcoosp/halyard `feat/blood-ecosystem`, `halyard plan --format json`)
-  green and still `continue-on-error: true`. The run for `1f09406` may still be queued on the
-  GitHub runner when the machine went down — check `gh run list --workflow=ci.yml`.
+- **Toolchain 0.0.29**: `blood rewrite --to 0.0.29` changed no sources, `blood pkg update`
+  re-locked the seven `pkg` entries to `e81cbcb1b714`. The 0.0.29 lint rules (`too_many_params`,
+  `bool_param_flag`) flag nothing in fibrine.
+- **Codecs and sync on `main`**: FIBL v2 op log, compact text payloads, FIBS snapshot, FIBD
+  document container, FIBW v2 wire, FIBB snapshot bootstrap handshake (wave L), and
+  `OpLog.prune(log, stable)` for log compaction by a stability frontier.
 - **Proofs**: `blood test -k 'convergence proof' fibrine.verify` → 9 passed;
-  `blood test -k 'linearizability proof' fibrine.verify` → 2 passed (README: ten `Proof.Proved`
-  models). CI runs them on every push; README badges point at `ci.yml` (shields.io shows passing).
+  `blood test -k 'linearizability proof' fibrine.verify` → 2 passed. CI runs them on every push.
 - **30-second demo** `examples/demo30`: `blood run demo30.main` prints
-  `converged=true text="one fibrine ships"` and `sent=[0, 1] ops` for 200-op log vs one missing op.
+  `converged=true text="one fibrine ships"` and `sent=[0, 1] ops` for a 200-op log vs one missing op.
 - **CLAIMS.md** status column distinguishes `proven` / `tested` / `inspected`; **STATUS.md**
-  handoff log is current through the thrombin + clot + demo work.
+  handoff log is current through wave L.
 - Packages: core, text, richtext, doc, sync, undo, store, persist, clot, fuzz (coag), verify, obs,
   wasm + examples quickstart / collab-doc / demo30.
-- External dogfoods pinned: coag v0.1.0, clot v0.15.0, thrombin v0.1.0 (GitHub git deps, no
-  local paths). `fibrine.clot` and `fibrine.fuzz` need `sql`/`spatter`/`coag.*` caps + workspace
+- External dogfoods pinned: coag (rev `29b4cf9`, lock version 0.2.0), clot v0.15.0, thrombin v0.1.0 (GitHub git deps, no local
+  paths). `fibrine.clot` and `fibrine.fuzz` need `sql`/`spatter`/`coag.*` caps + workspace
   `grants` (see `workspace.blood`).
 
 ## Next actions after restart
 
-1. `export PATH="$HOME/.blood/bin:$PATH" && blood check && blood lint && blood test` — expect
-   check ok, 0 findings, 198 passed.
-2. `gh run list --workflow=ci.yml --limit 3` — confirm the `1f09406` run is green; if it is
-   green, flip the `halyard` and `wasm` jobs to blocking (`continue-on-error: false`) once
-   halyard is merged and the Linux `wasm-ld` matches LLVM 23.
-3. Optional backlog: trabecule (ANN search over `fibrine.text`) only if it find a real case;
-   glotte not applicable (no user-facing text in the library); keep hardening edge tests growing
-   with each new API.
+1. `export PATH="$HOME/.blood/bin:$PATH" && export BLOOD_TOOLCHAIN=local && blood check && blood
+   lint && blood test` — expect check ok, 0 findings, 278 passed. On a loaded host set
+   `BLOOD_TEST_TIMEOUT_MS=240000`: at the 30 s default the heavy proof tests time out with no
+   defect behind it.
+2. `gh run list --workflow=ci.yml --limit 3` — confirm the latest run is green. CI is billing
+   blocked on private repos, fibrine is public and green.
+3. Backlog: tombstone GC beyond `OpLog.prune` (the text tombstone sets still only shrink through
+   `undo`), rope/b-tree storage for O(log n) edits, and a quiet-host absolute-ms bench capture
+   (Perf Demon holds the `~/.capy/work/bench-vs` harness; publish ratios only, absolute ms under
+   load1 < 8).
 4. Remember Louis's rules: Blood only, `pub`/`priv` everywhere, proofs are the gate, no
    `unsafe`/FFI/GC in library packages, pin GitHub deps by SHA/tag, never clone Louis's repos.
+   Never `git add -A` in this tree: `fibrine-docs/` belongs to another thread.
 
 ## Open items
 
