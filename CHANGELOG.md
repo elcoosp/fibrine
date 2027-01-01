@@ -27,7 +27,9 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   `RichText.merge` — so it merges commutatively whoever wrote it. `DocMap` gains the value kind
   (`DocMap.set_richtext` / `get_richtext`, merged recursively like text and nested maps), and the
   `FIBM` frame carries it under tag 5 as a `FIBR` frame. The `DocMap` convergence and codec proofs
-  now write a distinct rich-text value per replica and still return `Proof.Proved`.
+  now write a distinct rich-text value per replica and still return `Proof.Proved`; one value per
+  replica carries a tombstoned mark and the other a deleted node under two live marks, so the
+  proof exercises the mark union and tombstone absorption, not just insertion.
 
 - Rich-text state codec: `fibrine.store.encode_richtext` / `decode_richtext(bytes, agent)` write
   and read a `fibrine.richtext.RichText` as one canonical `FIBR` frame — a `FIBS` sequence snapshot,

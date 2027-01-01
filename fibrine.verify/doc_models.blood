@@ -1,8 +1,9 @@
 /// fibrine.verify — convergence model for `fibrine.doc.DocMap`.
 ///
-/// Two replicas of a document over a fixed small universe: two keys (`k` for scalars, `c` for
-/// containers), two stamps per replica, two scalar values per kind, one nested map, and a
-/// collaborative text over two fixed nodes. Actions write on either replica or merge in either
+/// Two replicas of a document over a fixed small universe: three keys (`k` for scalars, `c` for
+/// containers, `r` for rich text), two stamps per replica, two scalar values per kind, one nested
+/// map, a collaborative text over two fixed nodes, and a rich-text value per replica and variant
+/// that carries a tombstoned mark or a deleted node under two live marks. Actions write on either replica or merge in either
 /// direction; the invariants are the merge laws plus convergence.
 namespace fibrine.verify
 
@@ -29,13 +30,31 @@ priv fn doc_text_rga(n: u8) -> fibrine.text.Rga {
     r
 }
 
-/// A rich-text value of the universe: one character (different per replica) with a bold mark
-/// written by the replica that produced it.
+/// A rich-text value of the universe, distinct per replica and variant:
+/// - variant 0: one character with a bold mark it no longer carries (a tombstoned mark id in
+///   `removed`, nothing live);
+/// - variant 1: two characters, the first deleted (a deleted node in the sequence), the second
+///   covered by two live marks.
+/// Both replicas mint the same ids under different agents (characters, mark ids, tombstoned mark
+/// ids), so a merge keeps both sides. The RGA's pending-tombstone list stays empty: no id here
+/// is deleted before its node arrives (the store's hostile tests cover that path).
 priv fn doc_rich_text(replica: u32, variant: u8) -> fibrine.richtext.RichTextValue {
     let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(replica)
-    let ch: str = if variant == 0u8 { "a" } else { "b" }
-    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, ch)
-    let _m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, replica))
+    let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(1u64, replica)
+    if variant == 0u8 {
+        let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "a")
+        match fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Bold, stamp) {
+            Option.Some { value: m } => {
+                let _u: bool = fibrine.richtext.RichText.unmark(mut rt, m.id)
+            },
+            Option.None => {},
+        }
+    } else {
+        let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "bc")
+        let _del: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.delete(mut rt, 0u64, 1u64)
+        let _m1: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Italic, stamp)
+        let _m2: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Link { href: "x" }, fibrine.core.Stamp.new(2u64, replica))
+    }
     fibrine.richtext.RichText.value(rt)
 }
 

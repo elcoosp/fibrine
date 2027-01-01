@@ -2,14 +2,14 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 303 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.29, on top of a 114 000-case seeded fuzz campaign.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 305 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.29, on top of a 114 000-case seeded fuzz campaign.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
-    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-303%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-305%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
     <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9717-B3122E?style=flat-square" alt="Seventeen Proof.Proved models"/></a>
   </p>
@@ -50,7 +50,7 @@ blood test
 ```text
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=303 executed=303 passed=303 failed=0 skipped=0 refused=0
+ok listed=0 picked=305 executed=305 passed=305 failed=0 skipped=0 refused=0
 ```
 
 Watch the prover itself, on the models alone:

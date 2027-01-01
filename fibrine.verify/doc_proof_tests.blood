@@ -8,3 +8,40 @@ test "convergence proof: DocMap" {
     let space = sp.explore(.{ name: "docmap-convergence" })
     assert space.states_len() > 100u64
 }
+
+test "doc model: the universe's rich-text values carry a tombstoned mark, a deleted node and live marks" {
+    let v0: fibrine.richtext.RichTextValue = doc_rich_text(1u32, 0u8)
+    assert v0.removed.len() == 1u64
+    assert v0.marks.len() == 0u64
+    assert v0.rga.chars.len() == 1u64
+    let v1: fibrine.richtext.RichTextValue = doc_rich_text(1u32, 1u8)
+    assert v1.marks.len() == 2u64
+    assert v1.removed.len() == 0u64
+    assert v1.rga.chars.len() == 2u64
+    assert fibrine.richtext.RichTextValue.text(v1) == "c"
+    let w0: fibrine.richtext.RichTextValue = doc_rich_text(2u32, 0u8)
+    assert w0.removed.len() == 1u64
+    // The two replicas hold the same ids under different agents, so a merge keeps both sides.
+    let w1: fibrine.richtext.RichTextValue = doc_rich_text(2u32, 1u8)
+    let m: fibrine.richtext.RichTextValue = fibrine.richtext.RichTextValue.merge(v1, w1)
+    assert m == fibrine.richtext.RichTextValue.merge(w1, v1)
+    assert fibrine.richtext.RichTextValue.text(m) == "cc"
+    assert m.marks.len() == 4u64
+    let u: fibrine.richtext.RichTextValue = fibrine.richtext.RichTextValue.merge(v0, w0)
+    assert u.removed.len() == 2u64
+    assert u.marks.len() == 0u64
+    assert fibrine.richtext.RichTextValue.text(u) == "aa"
+    // Every value encodes and decodes back unchanged through the FIBM document frame.
+    let doc: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_richtext(mut doc, "r", m, fibrine.core.Stamp.new(1u64, 1u32))
+    let bytes: Vec<u8> = fibrine.store.encode_docmap(doc)?
+    let d2: fibrine.doc.DocMap = fibrine.store.decode_docmap(bytes)?
+    assert d2 == doc
+    match fibrine.doc.DocMap.get_richtext(d2, "r") {
+        Option.Some { value: rv } => {
+            assert fibrine.richtext.RichTextValue.text(rv) == "cc"
+            assert rv.marks.len() == 4u64
+        },
+        Option.None => { assert false },
+    }
+}
