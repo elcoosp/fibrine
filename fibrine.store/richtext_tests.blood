@@ -46,13 +46,13 @@ test "richtext: text, marks and tombstones round-trip canonically" {
     let rt: fibrine.richtext.RichText = rtz_doc()
     assert rt.marks.len() == 3u64
     assert rt.removed.len() == 1u64
-    let bytes: Vec<u8> = encode_richtext(rt)
+    let bytes: Vec<u8> = encode_richtext(rt)?
     let back: fibrine.richtext.RichText = decode_richtext(bytes, 9u32)?
     assert fibrine.richtext.RichText.same(rt, back)
     assert fibrine.richtext.RichText.text(back) == "hello world"
     assert back.marks.len() == rt.marks.len()
     assert back.removed == rt.removed
-    assert encode_richtext(back) == bytes
+    assert encode_richtext(back)? == bytes
     // The decoder's clock and counter are past every id it holds.
     let ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut back, 0u64, "!")
     match ops[0u64] {
@@ -64,13 +64,13 @@ test "richtext: text, marks and tombstones round-trip canonically" {
         fibrine.text.TextOp.Delete { .. } => { assert false },
     }
     let empty: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(2u32)
-    let empty_bytes: Vec<u8> = encode_richtext(empty)
+    let empty_bytes: Vec<u8> = encode_richtext(empty)?
     assert fibrine.richtext.RichText.same(decode_richtext(empty_bytes, 2u32)?, empty)
-    assert encode_richtext(decode_richtext(empty_bytes, 2u32)?) == empty_bytes
+    assert encode_richtext(decode_richtext(empty_bytes, 2u32)?)? == empty_bytes
 }
 
 test "richtext: malformed frames are rejected with a typed error" {
-    let bytes: Vec<u8> = encode_richtext(rtz_doc())
+    let bytes: Vec<u8> = encode_richtext(rtz_doc())?
     for cut in 0..bytes.len() {
         assert rtz_status(bytes.slice(0u64, cut)) != "ok"
     }
@@ -126,7 +126,7 @@ test "richtext: the decoded clock passes every id the state holds, tombstones in
     }
     fibrine.richtext.RichText.apply_op(mut rt, del)
     assert rt.rga.tombstones.len() == 1u64
-    let bytes: Vec<u8> = encode_richtext(rt)
+    let bytes: Vec<u8> = encode_richtext(rt)?
     let back: fibrine.richtext.RichText = decode_richtext(bytes, 9u32)?
     assert fibrine.richtext.RichText.same(rt, back)
     assert back.clock.time >= 50u64
@@ -179,7 +179,7 @@ test "richtext: descending mark ids are rejected" {
     assert rtz_status(frame) == "corrupt"
 }
 
-test "richtext: a tombstoned mark that is also live is rejected" {
+test "richtext: a tombstoned mark that is also live is refused by the encoder" {
     let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
     let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "ab")
     let m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 2u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
@@ -191,5 +191,81 @@ test "richtext: a tombstoned mark that is also live is rejected" {
     }
     assert rt.marks.len() == 1u64
     assert rt.removed.len() == 1u64
-    assert rtz_status(encode_richtext(rt)) == "corrupt"
+    let status: str = try {
+        let _b: Vec<u8> = encode_richtext(rt)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+    assert status == "corrupt"
+}
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn rtz_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+test "richtext hostile: random buffers and mutations never trap" (seed: u64) {
+    let empty: Vec<u8> = []
+    assert rtz_status(empty) == "truncated"
+    for n in 1..=8u64 {
+        let zeros: Vec<u8> = []
+        let ones: Vec<u8> = []
+        for _i in 0..n {
+            zeros.push(0u8)
+            ones.push(0xffu8)
+        }
+        assert rtz_status(zeros) != "ok"
+        assert rtz_status(ones) != "ok"
+    }
+    let st: Vec<u64> = [rtz_next(seed + 17u64)]
+    for n in 4..=48u64 {
+        for _k in 0..6u64 {
+            let buf: Vec<u8> = []
+            for _i in 0..n {
+                st[0] = rtz_next(st[0])
+                buf.push((st[0] % 256u64).to_u8())
+            }
+            let s: str = rtz_status(buf)
+            if s == "ok" {
+                assert encode_richtext(decode_richtext(buf, 5u32)?)? == buf
+            }
+        }
+    }
+    // Frame-shaped garbage: the right magic with hostile lengths.
+    for k in 0..24u64 {
+        let frame: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8]
+        for _i in 0..k {
+            st[0] = rtz_next(st[0])
+            frame.push((st[0] % 256u64).to_u8())
+        }
+        let s2: str = rtz_status(frame)
+        if s2 == "ok" {
+            assert encode_richtext(decode_richtext(frame, 5u32)?)? == frame
+        }
+    }
+}
+
+test "richtext hostile: every truncation and sampled single-bit flips of a valid frame are rejected or canonical" (seed: u64) {
+    let bytes: Vec<u8> = encode_richtext(rtz_doc())?
+    for cut in 0..bytes.len() {
+        assert rtz_status(bytes.slice(0u64, cut)) != "ok"
+    }
+    let step: u64 = 1u64 + (seed % 3u64)
+    let start: u64 = (seed >> 8u64) % bytes.len()
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let at: u64 = (start + i * step) % bytes.len()
+        let flip: Vec<u8> = bytes.clone()
+        flip[at] = flip[at] ^ 0x80u8
+        if rtz_status(flip) == "ok" {
+            assert encode_richtext(decode_richtext(flip, 5u32)?)? == flip
+        }
+        i = i + 1u64
+    }
 }

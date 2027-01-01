@@ -362,3 +362,62 @@ test "persist: corrupt stored DocMap bytes surface a decode error" {
         assert status == "truncated"
     }
 }
+
+priv fn pz_rt() -> fibrine.richtext.RichText {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "hello")
+    let _m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 3u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    rt
+}
+
+test "persist: save_richtext/load_richtext round-trips a rich text" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let rt: fibrine.richtext.RichText = pz_rt()
+        save_richtext("/persist-rt-basic", "rt", rt)?
+        let back: Option<fibrine.richtext.RichText> = load_richtext("/persist-rt-basic", "rt", 7u32)?
+        let Option.Some { value } = back else { assert false; return }
+        assert fibrine.richtext.RichText.same(value, rt)
+        assert fibrine.richtext.RichText.text(value) == "hello"
+        assert fibrine.store.encode_richtext(value)? == fibrine.store.encode_richtext(rt)?
+    }
+}
+
+test "persist: a rich text's stored bytes are the canonical FIBR encoding" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let rt: fibrine.richtext.RichText = pz_rt()
+        save_richtext("/persist-rt-raw", "rt", rt)?
+        let fetched: Option<Vec<u8>> = pz_get("/persist-rt-raw", "rt")?
+        let Option.Some { value } = fetched else { assert false; return }
+        assert value == fibrine.store.encode_richtext(rt)?
+    }
+}
+
+test "persist: a missing rich-text key loads as none and corrupt bytes fail" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let none: Option<fibrine.richtext.RichText> = load_richtext("/persist-rt-missing", "rt", 1u32)?
+        assert none is Option.None
+        pz_put("/persist-rt-corrupt", "rt", [0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8, 0x7fu8])?
+        let status: str = try {
+            let _r: Option<fibrine.richtext.RichText> = load_richtext("/persist-rt-corrupt", "rt", 1u32)?
+            "ok"
+        } catch {
+            fibrine.store.StoreError.BadMagic => "bad-magic",
+            fibrine.store.StoreError.BadVersion(_) => "bad-version",
+            fibrine.store.StoreError.Truncated => "truncated",
+            fibrine.store.StoreError.TrailingBytes => "trailing",
+            fibrine.store.StoreError.Corrupt => "corrupt",
+            kv.Error.Corrupt => "kv-corrupt",
+            kv.Error.Io => "kv-io",
+            kv.Error.CommitUnknown => "kv-commit-unknown",
+            kv.Error.KeyOutOfOrder => "kv-key-order",
+            kv.Error.KeyTooLarge => "kv-key-large",
+            kv.Error.InvalidOption => "kv-invalid-option",
+            kv.Error.Locked => "kv-locked",
+            kv.Error.Poisoned => "kv-poisoned",
+            kv.Error.Exhausted => "kv-exhausted",
+            kv.Error.NotFound => "kv-not-found",
+            kv.Error.Usage => "kv-usage",
+        }
+        assert status == "truncated"
+    }
+}

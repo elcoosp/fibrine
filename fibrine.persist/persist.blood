@@ -130,3 +130,45 @@ pub fn load_docmap(dir: str, key: str) -> Option<fibrine.doc.DocMap> needs { std
         },
     }
 }
+
+/// Persist a rich-text state under `key` in the kv database rooted at `dir` (created if missing).
+/// The stored bytes are exactly `fibrine.store.encode_richtext(rt)`.
+pub fn save_richtext(dir: str, key: str, rt: fibrine.richtext.RichText) -> () needs { std.sys.Fs } fails { kv.Error, fibrine.store.StoreError } {
+    let body: Vec<u8> = fibrine.store.encode_richtext(rt)?
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let failed: Option<kv.Error> = try {
+        kv.KvDb.put(mut db, k.view_of(), body.view_of())?
+        Option<kv.Error>.None
+    } catch { e => Option<kv.Error>.Some { value: e } }
+    match failed {
+        Option.Some { value } => {
+            kv.KvDb.close_quiet(move db)
+            fail value
+        },
+        Option.None => {
+            kv.KvDb.close(move db)?
+        },
+    }
+}
+
+/// Load the rich-text state stored under `key` into a replica for `agent`, or `.None` when the
+/// key is absent. Corrupt stored bytes fail with `fibrine.store.StoreError`.
+pub fn load_richtext(dir: str, key: str, agent: u32) -> Option<fibrine.richtext.RichText> needs { std.sys.Fs } fails { kv.Error, fibrine.store.StoreError } {
+    let db: kv.KvDb = kv.KvDb.open(dir)?
+    let k: Vec<u8> = std.bytes.of_str(key)
+    let fetched: Option<Vec<u8>> = try {
+        kv.KvDb.get(mut db, k.view_of())?
+    } catch { e => {
+        kv.KvDb.close_quiet(move db)
+        fail e
+    } }
+    kv.KvDb.close(move db)?
+    match fetched {
+        Option.None => Option<fibrine.richtext.RichText>.None,
+        Option.Some { value } => {
+            let rt: fibrine.richtext.RichText = fibrine.store.decode_richtext(value.view_of(), agent)?
+            Option<fibrine.richtext.RichText>.Some { value: rt }
+        },
+    }
+}

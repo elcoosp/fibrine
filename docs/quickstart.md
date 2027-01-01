@@ -169,7 +169,7 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
   do the same through `pkg/kv`.
 - Rich text: `fibrine.store.encode_richtext(rt)` / `decode_richtext(bytes, agent)` do the same for a
   `RichText` (sequence snapshot, marks, tombstones) and advance the decoded replica's clock past
-  every id it holds.
+  every id it holds; `fibrine.persist.save_richtext` / `load_richtext` store it through `pkg/kv`.
 - `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
   (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A
   1000-character document is about 5.9 KB (RGA) / 6.9 KB (Fugue) against 10.6 KB / 16.0 KB as an
@@ -192,7 +192,7 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, reconciliation, `pull`/`absorb`/`sync_round`, wire codecs |
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
 | `fibrine.store` | varint-column op-log encoding (`FIBL`), state snapshot (`FIBS`), `FIBD` document container, BLAKE3 content address |
-| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log`, `save_document` / `load_document` and `save_docmap` / `load_docmap` (capability `.Fs`) |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log`, `save_document` / `load_document`, `save_docmap` / `load_docmap` and `save_richtext` / `load_richtext` (capability `.Fs`) |
 | `fibrine.verify` | convergence models and in-language proofs (`pkg/verify`) |
 | `fibrine.obs` | deterministic merge workload and bench |
 | `fibrine.wasm` | wasm32 demo |

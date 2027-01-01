@@ -145,8 +145,30 @@ priv fn rt_take_mark(b: [u8], at0: u64) -> (fibrine.richtext.MarkOp, u64) fails 
     }, a8)
 }
 
-/// Encode a rich text: its `FIBS` sequence snapshot, its live marks and its tombstones.
-pub fn encode_richtext(rt: fibrine.richtext.RichText) -> Vec<u8> {
+/// Encode a rich text: its `FIBS` sequence snapshot, its live marks and its tombstones. A state
+/// that is not canonical — descending or duplicate mark ids, unsorted tombstones, or a mark that
+/// is both live and tombstoned — fails with `StoreError.Corrupt` rather than writing bytes the
+/// decoder would refuse.
+pub fn encode_richtext(rt: fibrine.richtext.RichText) -> Vec<u8> fails { StoreError } {
+    let i: u64 = 1u64
+    while i < rt.marks.len() {
+        if rt.marks[i - 1u64].id.cmp(rt.marks[i].id) != std.Ordering.Less { fail StoreError.Corrupt }
+        i = i + 1u64
+    }
+    let j: u64 = 1u64
+    while j < rt.removed.len() {
+        if rt.removed[j - 1u64].cmp(rt.removed[j]) != std.Ordering.Less { fail StoreError.Corrupt }
+        j = j + 1u64
+    }
+    let mi: u64 = 0u64
+    let ri: u64 = 0u64
+    while mi < rt.marks.len() && ri < rt.removed.len() {
+        match rt.marks[mi].id.cmp(rt.removed[ri]) {
+            std.Ordering.Equal => { fail StoreError.Corrupt },
+            std.Ordering.Less => { mi = mi + 1u64 },
+            std.Ordering.Greater => { ri = ri + 1u64 },
+        }
+    }
     let out: Vec<u8> = []
     out.push(0x46u8)
     out.push(0x49u8)
@@ -259,6 +281,6 @@ pub fn decode_richtext(bytes: [u8], agent: u32) -> fibrine.richtext.RichText fai
         removed: removed.clone(),
     }
     rt_clock(mut rt)
-    if encode_richtext(rt) != bytes { fail StoreError.Corrupt }
+    if encode_richtext(rt)? != bytes { fail StoreError.Corrupt }
     rt
 }

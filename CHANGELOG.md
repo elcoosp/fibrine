@@ -15,12 +15,19 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   document in `pkg/kv` as its canonical `FIBM` frame; corrupt stored bytes surface a
   `StoreError`, a missing key loads as `.None`.
 
+- `fibrine.persist.save_richtext(dir, key, rt)` / `load_richtext(dir, key, agent)` store a rich-text
+  state in `pkg/kv` as its canonical `FIBR` frame and rebuild a replica for `agent`; corrupt bytes
+  surface a `StoreError`, a missing key loads as `.None`. Hostile-input tests cover the `FIBR`
+  decoder (random buffers, frame-shaped garbage, every truncation, bit flips).
+
 - Rich-text state codec: `fibrine.store.encode_richtext` / `decode_richtext(bytes, agent)` write
   and read a `fibrine.richtext.RichText` as one canonical `FIBR` frame — a `FIBS` sequence snapshot,
   the live marks sorted by id (Bold, Italic, Link href, Comment id with their anchors and stamps)
   and the tombstoned mark ids. The decoder advances the replica's Lamport clock and sequence
   counter past every id it holds (characters, origins, RGA tombstones, mark ids, anchors, stamps
   and tombstoned ids), so the next local operation sorts after everything the state holds.
+  `encode_richtext` refuses a non-canonical state (descending or duplicate ids, a mark both live
+  and tombstoned) with `StoreError.Corrupt` instead of writing bytes the decoder would reject.
 
 - Collaborative document codec: `fibrine.store.encode_docmap` / `decode_docmap` write and read a
   `DocMap` as one canonical `FIBM` frame — sorted keys, minimal varints, `FIBS` snapshots for text
