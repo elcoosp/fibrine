@@ -57,7 +57,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood check
 blood lint
 blood test
-# the proofs alone (six models):
+# the convergence proofs alone (nine models):
 blood test -k 'convergence proof' fibrine.verify
 ```
 

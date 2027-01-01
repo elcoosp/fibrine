@@ -1,10 +1,11 @@
 # RESUME — fibrine
 
-Head: `main` (latest `status: toolchain 0.0.29 and wave L log entries` chain, 2027-01-01); tag
+Head: `main` (latest wave X/Y docs sweep, 2027-01-01); tag
 `v0.1.0` = `1f09406` (GitHub release created 2026-12-28). Toolchain Blood 0.0.29
 (`workspace.blood`). Gates last run green at this tree: `blood check`, `blood lint` (0 findings),
-`blood test` **279 test declarations**, all green (see `STATUS.md` for the per-package split), 9/9
-proofs, differential 11/11, fuzz gate 6×2048 failures=0, demo30 converged.
+`blood test` **303 test declarations**, all green (core 13, text 48, doc 7, sync 43, undo 17,
+store 65, persist 23, richtext 8, clot 6, verify 59, fuzz 7, obs 2, wasm 1, collab-doc 4),
+17 `Proof.Proved` models, differential 11/11, fuzz gate 7×2048 failures=0, demo30 converged.
 
 ## Where things stand (2027-01-01)
 
@@ -16,11 +17,13 @@ proofs, differential 11/11, fuzz gate 6×2048 failures=0, demo30 converged.
   document container, FIBW v2 wire, FIBB snapshot bootstrap handshake (wave L), and
   `OpLog.prune(log, stable)` for log compaction by a stability frontier.
 - **Proofs**: `blood test -k 'convergence proof' fibrine.verify` → 9 passed;
-  `blood test -k 'linearizability proof' fibrine.verify` → 2 passed. CI runs them on every push.
+  `blood test -k 'linearizability proof' fibrine.verify` → 2 passed; two snapshot, two wire and
+  two codec round-trip models at `Proof.Proved` (17 in all), with mutation gates for the codecs.
+  CI runs them on every push.
 - **30-second demo** `examples/demo30`: `blood run demo30.main` prints
   `converged=true text="one fibrine ships"` and `sent=[0, 1] ops` for a 200-op log vs one missing op.
 - **CLAIMS.md** status column distinguishes `proven` / `tested` / `inspected`; **STATUS.md**
-  handoff log is current through wave L.
+  handoff log is current through wave Y.
 - Packages: core, text, richtext, doc, sync, undo, store, persist, clot, fuzz (coag), verify, obs,
   wasm + examples quickstart / collab-doc / demo30.
 - External dogfoods pinned: coag (rev `29b4cf9`, lock version 0.2.0), clot v0.15.0, thrombin v0.1.0 (GitHub git deps, no local
@@ -30,7 +33,7 @@ proofs, differential 11/11, fuzz gate 6×2048 failures=0, demo30 converged.
 ## Next actions after restart
 
 1. `export PATH="$HOME/.blood/bin:$PATH" && export BLOOD_TOOLCHAIN=local && blood check && blood
-   lint && blood test` — expect check ok, 0 findings, 278 passed. On a loaded host set
+   lint && blood test` — expect check ok, 0 findings, 303 passed. On a loaded host set
    `BLOOD_TEST_TIMEOUT_MS=240000`: at the 30 s default the heavy proof tests time out with no
    defect behind it.
 2. `gh run list --workflow=ci.yml --limit 3` — confirm the latest run is green. CI is billing

@@ -2,16 +2,16 @@
   <img src="https://cdn.jsdelivr.net/gh/elcoosp/fibrine@main/docs/logo.png?v=d45ac496" alt="fibrine Logo" width="300"/>
   <p>
     <strong>A CRDT library for Blood whose merge laws are proven in-language, not argued on paper.</strong><br/>
-    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 264 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.29, on top of a 114 000-case seeded fuzz campaign.
+    fibrine gives you LWW and MV registers, an add-wins OR-Set, a PN-counter, RGA and Fugue text, rich-text marks, collaborative documents, undo, a columnar op-log store and Merkle range sync. Every merge law is machine-checked with <code>pkg/verify</code>, sync runs over <code>pkg/merkle</code>, and the library packages carry no unsafe, no FFI and no garbage collector. 303 tests and a 600-schedule differential run against Yjs, Automerge and Loro pass on Blood 0.0.29, on top of a 114 000-case seeded fuzz campaign.
   </p>
   <p>
     <a href="https://github.com/elcoosp/fibrine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/elcoosp/fibrine/ci.yml?style=flat-square&label=ci" alt="CI status"/></a>
     <a href="https://github.com/elcoosp/fibrine/releases/latest"><img src="https://img.shields.io/github/v/release/elcoosp/fibrine?style=flat-square" alt="Latest release"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="workspace.blood"><img src="https://img.shields.io/badge/blood-0.0.29-B3122E?style=flat-square" alt="Blood toolchain 0.0.29"/></a>
-    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-279%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
+    <a href="STATUS.md"><img src="https://img.shields.io/badge/tests-303%20passing-brightgreen?style=flat-square" alt="Tests passing"/></a>
     <a href="CLAIMS.md"><img src="https://img.shields.io/badge/unsafe-0-brightgreen?style=flat-square" alt="Zero unsafe"/></a>
-    <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9715-B3122E?style=flat-square" alt="Fifteen Proof.Proved models"/></a>
+    <a href="fibrine.verify"><img src="https://img.shields.io/badge/proof-Proof.Proved%20%C3%9717-B3122E?style=flat-square" alt="Seventeen Proof.Proved models"/></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> •
@@ -50,7 +50,7 @@ blood test
 ```text
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=264 executed=264 passed=264 failed=0 skipped=0 refused=0
+ok listed=0 picked=303 executed=303 passed=303 failed=0 skipped=0 refused=0
 ```
 
 Watch the prover itself, on the models alone:
@@ -100,7 +100,7 @@ The source is [`examples/collab-doc`](examples/collab-doc) and the walkthrough i
 
 ## Features
 
-- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Fifteen models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, two sync linearizability proofs, two snapshot round-trip models (RGA, Fugue) and two wire round-trip models (payloads, sync messages).
+- **Merge laws proved, not asserted.** `fibrine.verify` explores the whole reachable state space of two replicas plus delivery flags and returns `Proof.Proved` only when every state and edge satisfies commutativity, idempotence, associativity and convergence. Seventeen models: LWW register, MV register, add-wins OR-Set, PN-counter, LWW-map, RGA text, Fugue text, rich-text marks, `DocMap`, two sync linearizability proofs, two snapshot round-trip models (RGA, Fugue), two wire round-trip models (payloads, sync messages) and two codec round-trip models (`FIBM` document, `FIBR` rich text).
 - **Proofs that bite.** `verify.breaks` mutation gates feed deliberately broken merges — left-biased LWW, an OR-Set that drops remote adds, an RGA that concatenates in arrival order — and fail if the prover does not catch them. The proofs already caught a real defect: `OpId` ordered by agent before time (`STATUS.md`).
 - **Merkle range sync over `pkg/merkle`.** Each agent's operations are hashed into a domain-separated tree; peers compare roots and bisect only the ranges that differ, so a one-operation divergence on a 200-operation log transfers one leaf. Under drops, duplicates, reordering, partitions and split messages, the healed phase delivers under a tenth of the payload of a five-replica full broadcast and sends under half its wire bytes (`fibrine.sync/chaos_tests.blood`).
 - **No `unsafe`, no FFI, no GC.** Every library package declares `caps: []`. The only exceptions are `fibrine.persist` (`.Fs`, for `pkg/kv`) and the browser demo `fibrine.wasm` (one wasm export hook).

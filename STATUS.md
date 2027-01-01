@@ -1,6 +1,6 @@
 ---
 version: "0.1.0"
-updated: "2026-12-28"
+updated: "2027-01-01"
 toolchain: "0.0.29"
 ---
 
@@ -43,6 +43,7 @@ root cause is fixed and the proof re-runs.
 | G7 differential vs naive oracles (store codec, sync missing_ops, Rga/OrSet/Fugue merge) | W7 | green | `fibrine.verify`: seeded `verify.compare` tests (128 trials each; OrSet union/tombstone-filter oracle, Fugue incremental tree-rule oracle) |
 | G7 differential vs Yjs/Automerge/Loro | W7 | green | `docs/internal/differential.md`: 600 schedules, all five implementations 600/600 after the OpId fix |
 | G7 mutation gate (broken model caught) | W7 | green | `fibrine.verify`: `mutation gate: a non-commutative merge is caught` |
+| G7 codec round-trip proofs | W7 | green | `fibrine.verify`: `codec proof: FIBM document round-trip over the DocMap universe` (2 889 states) and `codec proof: FIBR rich-text round-trip over the RichText universe` (45 804 states), both `Proof.Proved`, each with a mutation gate (`fibm-doc-drop-entry`, `fibr-rtext-drop-mark`) |
 | G8 bench ledger + SLO | W8 | green | `bench/ledger.jsonl`, `bench/slo.toml`: merge 492 307 ops/s release (13 050 debug); Fugue 1000-char append 41.7 ms / prepend 39.3 ms / 1020 random edits 75.8 ms (147× / 12.2× / 6.7× vs before) |
 | G8 Fugue insert SLOs at 1000 chars | W8 | green | `bench/slo.toml`: append 41 745 750 ns ≤ 500 ms, prepend 39 330 875 ns ≤ 2 s, random 75 786 250 ns ≤ 500 ms |
 | G8 distribution (awesome-blood, HOL, badge) | W8 | partial | awesome-blood PR #60 open; HOL badge follows the scan |
@@ -136,3 +137,4 @@ root cause is fixed and the proof re-runs.
 - 2027-01-01 — wave V: mutation gate for the `FIBM` codec proof — `fibrine.verify/doc_codec_mutation_tests.blood` runs the same `DocMap` universe against a decoder that forgets the last entry and requires `verify.breaks` to catch it. Blind review: no high; 1 medium fixed (an encoder refusal was folded into the mutant being caught — encode and decode refusals now carry their own kinds, so the gate can only pass on a real round-trip failure) and 1 low (the mutant now covers both replicas and their merge, not just replica A). Gates: check ok, lint 0 findings, verify 58 passed, total **301 passed**.
 - 2027-01-01 — wave W: mutation gate for the `FIBR` codec proof — `fibrine.verify/richtext_codec_mutation_tests.blood` runs the rich-text model against a decoder that forgets the last live mark and requires `verify.breaks` to catch it. Blind review: no high or medium; swapping the mutant for the real decoder makes the gate fail (SURVIVED, 45 804 states) and encoder/decoder refusals surface as their own kinds, so the gate only passes on a real round-trip failure. Gates: check ok, lint 0 findings, verify 59 passed, total **302 passed**.
 - 2027-01-01 — wave X: seventh coag fuzz target — `DocCodecRoundTrip` in `fibrine.fuzz/codecs.blood` (random `DocMap` with signed ints, strings, bools, a nested map and text; encode, decode back equal, re-encode byte-identical, junk buffers refused or canonical), a 512-exec gate test with the `fibrine.fuzz/ledger/doc-codec.jsonl` ratchet baseline, and `blood run fibrine.fuzz.main` now 7 targets × 2048 execs failures=0. Blind review: no high; 4 lows fixed (the README sentence and package row still listed six, the generator had no negative ints or nested maps, and the junk-buffer accept branch is unreachable — noted, not claimed as covered). Gates: check ok, lint 0 findings, fuzz 7 tests, verify 59, total **303 passed**.
+- 2027-01-01 — wave Y: docs truth sweep — README test badge 303 and Proof.Proved ×17 with the model list (17 = 9 convergence, 2 linearizability, 2 snapshot, 2 wire, 2 codec), the prose and sample transcript counts, RESUME's per-package split and next steps, CLAIMS' proof filter comment ("nine models"), and the ledger date. Blind review: the edited numbers match the tree (303 declarations, 18 `proof`-named verify tests of which one is a mutation gate); the medium/low items it raised in untouched lines (264/278 counts, a stale split pointer, "six models") are fixed in the same commit.
