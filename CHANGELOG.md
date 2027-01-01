@@ -38,6 +38,9 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   replicated state, re-encode the same bytes, and decode with a Lamport clock at least as high as
   every id time in the state (`Proof.Proved`).
 
+- Codec mutation gate: `fibrine.verify/doc_codec_mutation_tests.blood` runs the same document model
+  against a decoder that forgets the last entry, and requires `verify.breaks` to catch it.
+
 - Codec proof: `fibrine.verify/doc_codec_models.blood` explores the reachable `DocMap` state space
   and requires every replica and merge to encode, decode back to an equal document and re-encode to
   the same bytes (`Proof.Proved`).

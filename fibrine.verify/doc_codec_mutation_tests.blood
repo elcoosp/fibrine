@@ -1,0 +1,79 @@
+/// fibrine.verify — mutation gate for the `FIBM` document codec proof.
+///
+/// The codec proof only means something if it fails on a broken codec: this model uses the same
+/// `DocMap` universe with a decoder that forgets the last entry of every document, and the gate
+/// requires `verify.breaks` to catch it.
+namespace fibrine.verify
+
+/// Broken decoder: forgets the last entry of every decoded document.
+priv fn doc_broken_decode(bytes: [u8]) -> Option<fibrine.doc.DocMap> {
+    match doc_codec_decode(bytes) {
+        Option.None => Option.None,
+        Option.Some { value: m } => {
+            if m.entries.len() == 0u64 { return Option.Some { value: m } }
+            let kept: Vec<fibrine.doc.Entry> = []
+            let i: u64 = 0u64
+            while i < m.entries.len() - 1u64 {
+                kept.push(m.entries[i].clone())
+                i = i + 1u64
+            }
+            Option.Some { value: fibrine.doc.DocMap { entries: kept } }
+        },
+    }
+}
+
+/// Round-trip one document through the mutant, tagging an encoder or decoder refusal apart from
+/// a real round-trip failure so the gate cannot pass on a broken encoder.
+priv fn doc_broken_one(m: fibrine.doc.DocMap, mut broken: Vec<verify.FailureId>) {
+    match doc_codec_encode(m) {
+        Option.None => broken.push(verify.FailureId.invariant("doc-codec-broken", verify.FailureKind.Custom("encode"))),
+        Option.Some { value: bytes } => match doc_broken_decode(bytes) {
+            Option.None => broken.push(verify.FailureId.invariant("doc-codec-broken", verify.FailureKind.Custom("decode"))),
+            Option.Some { value: back } => {
+                if back != m {
+                    broken.push(verify.FailureId.invariant("doc-codec-broken", verify.FailureKind.Custom("roundtrip")))
+                }
+            },
+        },
+    }
+}
+
+pub fn doc_codec_broken_check(s: DocState, mut broken: Vec<verify.FailureId>) {
+    doc_broken_one(s.a, mut broken)
+    doc_broken_one(s.b, mut broken)
+    doc_broken_one(fibrine.doc.DocMap.merge(s.a, s.b), mut broken)
+}
+
+@derive(Copy)
+pub struct DocCodecBrokenModel {}
+
+impl verify.Named<DocAct> for DocCodecBrokenModel {
+    fn action_name(_m: Self, a: DocAct) -> str {
+        verify.Named.action_name(DocModel {}, a)
+    }
+}
+
+impl verify.Model<DocState, DocAct> for DocCodecBrokenModel {
+    fn init(_m: Self, mut out: Vec<DocState>) {
+        out.push(DocState {
+            a: fibrine.doc.DocMap.new(),
+            b: fibrine.doc.DocMap.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: DocState, mut out: Vec<DocAct>) { doc_choices(mut out) }
+    fn step(_m: Self, s: DocState, a: DocAct) -> Option<DocState> { doc_step(s, a) }
+    fn check(_m: Self, s: DocState, mut broken: Vec<verify.FailureId>) { doc_codec_broken_check(s, mut broken) }
+}
+
+test "mutation gate: document decoder that drops an entry is Caught by verify.breaks" {
+    let sp = verify.spec<DocCodecBrokenModel, DocState, DocAct>(DocCodecBrokenModel {})
+    let proof = sp.try_explore(.{ name: "fibm-doc-drop-entry" }).verdict
+    let verdict = verify.breaks(
+        "fibm-doc-drop-entry",
+        proof,
+        .{ op: .Some("doc-codec-broken"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
