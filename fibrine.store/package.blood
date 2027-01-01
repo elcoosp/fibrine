@@ -6,6 +6,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.doc" }
         Dep { name: "fibrine.sync" }
         Dep { name: "fibrine.text" }
         Dep { name: "snappy", source: .Blood }

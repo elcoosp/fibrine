@@ -163,6 +163,9 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
   before applying it: an operation that does not decode fails with a `fibrine.sync.WireError`
   instead of being skipped while the state vector still advances.
 
+- Documents: `fibrine.store.encode_docmap(m)` / `decode_docmap(bytes)` write and read a `DocMap`
+  as one canonical `FIBM` frame (sorted keys, LWW stamps, nested maps, RGA text values), so a whole
+  document can be saved or sent and merged back.
 - `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
   (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A
   1000-character document is about 5.9 KB (RGA) / 6.9 KB (Fugue) against 10.6 KB / 16.0 KB as an

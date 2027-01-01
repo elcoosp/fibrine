@@ -1,0 +1,258 @@
+/// fibrine.store — the collaborative document (`fibrine.doc.DocMap`) as canonical bytes.
+///
+/// `encode_docmap` writes one `FIBM` frame; `decode_docmap` reads it back and accepts only the
+/// byte-canonical form, so `encode_docmap(decode_docmap(b)) == b` for every accepted `b`. Order
+/// inside a `Text` value is the `FIBS` snapshot decoder's business, not this frame's.
+///
+/// ```
+/// "FIBM" | version u8 (1) | entry_count uleb
+/// entry: key (uleb len + utf8 bytes)
+///        tag u8 | value | stamp_time uleb | stamp_agent uleb
+/// tag 0 Bool : 0 or 1
+/// tag 1 Int  : sign u8 (0 non-negative, 1 negative) + uleb magnitude
+/// tag 2 Str  : uleb len + utf8 bytes
+/// tag 3 Text : uleb len + a `FIBS` RGA snapshot
+/// tag 4 Map  : uleb len + a nested `FIBM` frame
+/// ```
+///
+/// Entries are strictly ascending by key (the `DocMap` order), every integer is a minimal varint,
+/// the frame carries no trailing bytes, and nesting is capped at 32 levels.
+namespace fibrine.store
+
+/// Append one unsigned LEB128 varint in its shortest form.
+@overflow(wrap)
+priv fn dm_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// Read one canonical unsigned LEB128 varint at `at`, returning `(value, next_offset)`.
+priv fn dm_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { StoreError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail StoreError.Corrupt }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail StoreError.Corrupt }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail StoreError.Corrupt }
+    }
+    fail StoreError.Truncated
+}
+
+/// Append a length-prefixed UTF-8 string.
+priv fn dm_put_str(mut out: Vec<u8>, s: str) {
+    let b: Vec<u8> = std.bytes.of_str(s)
+    dm_put_uleb(mut out, b.len())
+    for x in b { out.push(x) }
+}
+
+/// Read `len` bytes at `at` as a UTF-8 string, returning `(text, next_offset)`.
+priv fn dm_take_str(b: [u8], at: u64, len: u64) -> (str, u64) fails { StoreError } {
+    if at > b.len() || len > b.len() - at { fail StoreError.Truncated }
+    let chunk: [u8] = b[at..at + len]
+    let s: str = try {
+        std.text.from_utf8_slice(chunk)?
+    } catch {
+        std.Malformed { .. } => fail StoreError.Corrupt,
+    }
+    (s, at + len)
+}
+
+/// Append a signed integer as sign byte plus uleb magnitude.
+priv fn dm_put_int(mut out: Vec<u8>, v: i64) {
+    if v >= 0i64 {
+        out.push(0u8)
+        dm_put_uleb(mut out, v.to_u64())
+    } else if v == -9223372036854775808i64 {
+        out.push(1u8)
+        dm_put_uleb(mut out, 9223372036854775808u64)
+    } else {
+        out.push(1u8)
+        dm_put_uleb(mut out, (0i64 - v).to_u64())
+    }
+}
+
+/// Read a sign byte plus uleb magnitude.
+priv fn dm_take_int(b: [u8], at: u64) -> (i64, u64) fails { StoreError } {
+    if at >= b.len() { fail StoreError.Truncated }
+    let sign: u8 = b[at]
+    if sign > 1u8 { fail StoreError.Corrupt }
+    let (mag, next) = dm_take_uleb(b, at + 1u64)?
+    if sign == 0u8 {
+        if mag > 9223372036854775807u64 { fail StoreError.Corrupt }
+        return (mag.to_i64(), next)
+    }
+    if mag > 9223372036854775808u64 { fail StoreError.Corrupt }
+    if mag == 9223372036854775808u64 { return (-9223372036854775808i64, next) }
+    (0i64 - mag.to_i64(), next)
+}
+
+/// Encode a `DocMap` as one canonical `FIBM` frame. Nesting deeper than 32 levels fails with
+/// `StoreError.Corrupt` — the decoder refuses the same depth, so a document always round-trips.
+pub fn encode_docmap(m: fibrine.doc.DocMap) -> Vec<u8> fails { StoreError } {
+    dm_encode(m, 0u64)?
+}
+
+priv fn dm_encode(m: fibrine.doc.DocMap, depth: u64) -> Vec<u8> fails { StoreError } {
+    if depth > 32u64 { fail StoreError.Corrupt }
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x4du8)
+    out.push(1u8)
+    dm_put_uleb(mut out, m.entries.len())
+    for e in m.entries {
+        dm_put_str(mut out, e.key)
+        match e.value {
+            fibrine.doc.Value.Bool { value } => {
+                out.push(0u8)
+                if value { out.push(1u8) } else { out.push(0u8) }
+            },
+            fibrine.doc.Value.Int { value } => {
+                out.push(1u8)
+                dm_put_int(mut out, value)
+            },
+            fibrine.doc.Value.Str { value } => {
+                out.push(2u8)
+                dm_put_str(mut out, value)
+            },
+            fibrine.doc.Value.Text { rga } => {
+                out.push(3u8)
+                let snap: Vec<u8> = encode_rga_snapshot(rga)
+                dm_put_uleb(mut out, snap.len())
+                for x in snap { out.push(x) }
+            },
+            fibrine.doc.Value.Map { map } => {
+                out.push(4u8)
+                let nested: Vec<u8> = dm_encode(map, depth + 1u64)?
+                dm_put_uleb(mut out, nested.len())
+                for x in nested { out.push(x) }
+            },
+        }
+        dm_put_uleb(mut out, e.stamp.time)
+        dm_put_uleb(mut out, e.stamp.agent.to_u64())
+    }
+    out
+}
+
+/// Decode one `FIBM` frame at `at`, returning the document and the offset after it.
+priv fn dm_decode_at(bytes: [u8], at0: u64, depth: u64) -> (fibrine.doc.DocMap, u64) fails { StoreError } {
+    if depth > 32u64 { fail StoreError.Corrupt }
+    if at0 + 4u64 > bytes.len() { fail StoreError.Truncated }
+    if bytes[at0] != 0x46u8 || bytes[at0 + 1u64] != 0x49u8 || bytes[at0 + 2u64] != 0x42u8 || bytes[at0 + 3u64] != 0x4du8 {
+        fail StoreError.BadMagic
+    }
+    if at0 + 5u64 > bytes.len() { fail StoreError.Truncated }
+    if bytes[at0 + 4u64] != 1u8 { fail StoreError.BadVersion(bytes[at0 + 4u64]) }
+    let (count, at1) = dm_take_uleb(bytes, at0 + 5u64)?
+    if count > bytes.len() { fail StoreError.Corrupt }
+    let entries: Vec<fibrine.doc.Entry> = []
+    let at: u64 = at1
+    let i: u64 = 0u64
+    while i < count {
+        let (klen, at2) = dm_take_uleb(bytes, at)?
+        let (key, at3) = dm_take_str(bytes, at2, klen)?
+        if entries.len() > 0u64 && entries[entries.len() - 1u64].key.cmp(key) != std.Ordering.Less {
+            fail StoreError.Corrupt
+        }
+        if at3 >= bytes.len() { fail StoreError.Truncated }
+        let tag: u8 = bytes[at3]
+        let at4: u64 = at3 + 1u64
+        match tag {
+            0u8 => {
+                if at4 >= bytes.len() { fail StoreError.Truncated }
+                let bit: u8 = bytes[at4]
+                if bit > 1u8 { fail StoreError.Corrupt }
+                let (time, at5) = dm_take_uleb(bytes, at4 + 1u64)?
+                let (agent, at6) = dm_take_uleb(bytes, at5)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.Bool { value: bit == 1u8 },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at6
+            },
+            1u8 => {
+                let (value, at5) = dm_take_int(bytes, at4)?
+                let (time, at6) = dm_take_uleb(bytes, at5)?
+                let (agent, at7) = dm_take_uleb(bytes, at6)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.Int { value: value },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at7
+            },
+            2u8 => {
+                let (vlen, at5) = dm_take_uleb(bytes, at4)?
+                let (value, at6) = dm_take_str(bytes, at5, vlen)?
+                let (time, at7) = dm_take_uleb(bytes, at6)?
+                let (agent, at8) = dm_take_uleb(bytes, at7)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.Str { value: value },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at8
+            },
+            3u8 => {
+                let (vlen, at5) = dm_take_uleb(bytes, at4)?
+                if vlen > bytes.len() - at5 { fail StoreError.Truncated }
+                let snap: [u8] = bytes[at5..at5 + vlen]
+                let rga: fibrine.text.Rga = decode_rga_snapshot(snap)?
+                let (time, at6) = dm_take_uleb(bytes, at5 + vlen)?
+                let (agent, at7) = dm_take_uleb(bytes, at6)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.Text { rga: rga },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at7
+            },
+            4u8 => {
+                let (vlen, at5) = dm_take_uleb(bytes, at4)?
+                if vlen > bytes.len() - at5 { fail StoreError.Truncated }
+                let nested_bytes: [u8] = bytes[at5..at5 + vlen]
+                let (map, end) = dm_decode_at(nested_bytes, 0u64, depth + 1u64)?
+                if end != nested_bytes.len() { fail StoreError.Corrupt }
+                let (time, at6) = dm_take_uleb(bytes, at5 + vlen)?
+                let (agent, at7) = dm_take_uleb(bytes, at6)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.Map { map: map },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at7
+            },
+            _ => fail StoreError.Corrupt,
+        }
+        i = i + 1u64
+    }
+    (fibrine.doc.DocMap { entries: entries }, at)
+}
+
+/// Decode a `FIBM` document, accepting only the canonical form.
+pub fn decode_docmap(bytes: [u8]) -> fibrine.doc.DocMap fails { StoreError } {
+    let (m, end) = dm_decode_at(bytes, 0u64, 0u64)?
+    if end != bytes.len() { fail StoreError.TrailingBytes }
+    if encode_docmap(m)? != bytes { fail StoreError.Corrupt }
+    m
+}

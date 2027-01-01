@@ -11,6 +11,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   covers (a state-vector comparison is not enough: a pruned log keeps its agents' newest records),
   so `plan_bootstrap` answers the next peer with a snapshot instead of a partial delta.
 
+- Collaborative document codec: `fibrine.store.encode_docmap` / `decode_docmap` write and read a
+  `DocMap` as one canonical `FIBM` frame — sorted keys, minimal varints, `FIBS` snapshots for text
+  values, nested `FIBM` frames for nested maps, nesting capped at 32 levels. LWW stamps travel with
+  every entry, so a document can be saved or sent and merged back without losing a write order.
+
 - Hostile-input coverage for the bootstrap handshake (`fibrine.store/bootstrap_fuzz_tests.blood`):
   seeded random buffers and frame-shaped garbage must be rejected with a typed error, and every
   truncation, trailing byte and single-bit flip over valid `FIBB` snapshot replies and `FIBW` ops

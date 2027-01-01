@@ -51,13 +51,13 @@ fibrine.richtext  Peritext-style marks (bold, italic, link, comment) on an RGA s
 fibrine.doc       collaborative document: LWW scalars, recursive nested maps, collaborative text
 fibrine.sync      state vector, Merkle range reconciliation (pkg/merkle), sync protocol
 fibrine.undo      local-aware undo/redo over text edits
-fibrine.store     varint-column op-log encoding + FIBS state snapshot, content-addressed by BLAKE3
+fibrine.store     varint-column op-log encoding, FIBS snapshot, FIBD container, FIBM document, content-addressed by BLAKE3
 fibrine.verify    convergence models, linearizability, differential tests, mutation gate
 fibrine.obs       deterministic merge workload + throughput bench
 ```
 
 Dependency direction is strictly downward: `core` depends on nothing, `text` on `core`, `doc` on
-`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`,
+`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`+`text`+`doc`,
 `verify` on `core`+`text`+`verify`.
 
 ### 2.1 Canonical shapes
@@ -154,6 +154,12 @@ container in `pkg/kv`; `fibrine.verify/snapshot_roundtrip_tests.blood` proves a 
 nothing — round-trip equality, canonical bytes, state-vector coverage and
 `merge(snapshot(a), snapshot(b)) == merge(a, b)` — with two mutation gates that a broken decoder is
 caught.
+
+`FIBM` (`fibrine.store/docmap.blood`) is the whole collaborative document as one frame: a
+`fibrine.doc.DocMap` with its keys sorted, each entry's LWW stamp, `FIBS` snapshots for text
+values and nested `FIBM` frames for nested maps, nesting capped at 32 levels on both sides. The
+decoder accepts only the byte-canonical form (`encode(decode(b)) == b`); canonical *order inside*
+a text value is the `FIBS` snapshot decoder's business, not this frame's.
 
 ### 2.6 fibrine.undo
 

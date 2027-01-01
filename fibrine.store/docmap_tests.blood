@@ -1,0 +1,205 @@
+namespace fibrine.store
+
+/// Deterministic 64-bit LCG so every seeded run is reproducible.
+@overflow(wrap)
+priv fn dmt_next(state: u64) -> u64 {
+    state * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+/// Decode status tag for a `FIBM` document frame.
+priv fn dmt_status(bytes: [u8]) -> str {
+    try {
+        let _m: fibrine.doc.DocMap = decode_docmap(bytes)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+}
+
+/// `n` levels of `FIBM` maps nested under the key "n", innermost empty.
+priv fn dmt_deep_frame(n: u64) -> Vec<u8> {
+    let inner: Vec<u8> = [0x46u8, 0x49u8, 0x42u8, 0x4du8, 1u8, 0u8]
+    let i: u64 = 0u64
+    while i < n {
+        let outer: Vec<u8> = []
+        outer.push(0x46u8)
+        outer.push(0x49u8)
+        outer.push(0x42u8)
+        outer.push(0x4du8)
+        outer.push(1u8)
+        outer.push(1u8)
+        outer.push(1u8)
+        outer.push(0x6eu8)
+        outer.push(4u8)
+        dmt_put_uleb(mut outer, inner.len())
+        for b in inner { outer.push(b) }
+        dmt_put_uleb(mut outer, i + 1u64)
+        dmt_put_uleb(mut outer, 1u64)
+        inner = outer
+        i = i + 1u64
+    }
+    inner
+}
+
+/// Append one unsigned LEB128 varint.
+@overflow(wrap)
+priv fn dmt_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// A document with every value kind, a nested map and a text value with a deletion.
+priv fn dmt_rich_doc() -> fibrine.doc.DocMap {
+    let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_bool(mut m, "draft", true, fibrine.core.Stamp.new(3u64, 1u32))
+    fibrine.doc.DocMap.set_int(mut m, "views", -42i64, fibrine.core.Stamp.new(4u64, 2u32))
+    fibrine.doc.DocMap.set_int(mut m, "zero", 0i64, fibrine.core.Stamp.new(5u64, 2u32))
+    fibrine.doc.DocMap.set_str(mut m, "title", "fibrine —état→", fibrine.core.Stamp.new(6u64, 1u32))
+
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _ins: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "hello world")
+    let _del: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 5u64, 1u64)
+    fibrine.doc.DocMap.set_text(mut m, "body", r.rga, fibrine.core.Stamp.new(7u64, 1u32))
+
+    let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_str(mut nested, "lang", "blood", fibrine.core.Stamp.new(8u64, 3u32))
+    let inner: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_bool(mut inner, "on", false, fibrine.core.Stamp.new(9u64, 3u32))
+    fibrine.doc.DocMap.set_map(mut nested, "ui", inner, fibrine.core.Stamp.new(10u64, 3u32))
+    fibrine.doc.DocMap.set_map(mut m, "meta", nested, fibrine.core.Stamp.new(11u64, 3u32))
+    m
+}
+
+test "docmap: every value kind round-trips canonically" {
+    let m: fibrine.doc.DocMap = dmt_rich_doc()
+    let bytes: Vec<u8> = encode_docmap(m)?
+    assert bytes.len() > 32u64
+    let back: fibrine.doc.DocMap = decode_docmap(bytes)?
+    assert back == m
+    assert encode_docmap(back)? == bytes
+    assert fibrine.doc.DocMap.get_int(back, "views") == Option.Some(-42i64)
+    assert fibrine.doc.DocMap.get_int(back, "zero") == Option.Some(0i64)
+    match fibrine.doc.DocMap.lookup(back, "draft") {
+        Option.Some(e) => { assert e.value == fibrine.doc.Value.Bool { value: true } },
+        Option.None => { assert false },
+    }
+    assert fibrine.doc.DocMap.get_str(back, "title") == Option.Some("fibrine —état→")
+    let text: Option<fibrine.text.Rga> = fibrine.doc.DocMap.get_text(back, "body")
+    match text {
+        Option.Some(rga) => {
+            assert fibrine.text.Rga.text(rga) == "helloworld"
+            assert rga.chars.len() == 11u64
+        },
+        Option.None => { assert false },
+    }
+    let nested: Option<fibrine.doc.DocMap> = fibrine.doc.DocMap.get_map(back, "meta")
+    match nested {
+        Option.Some(nm) => {
+            assert fibrine.doc.DocMap.get_str(nm, "lang") == Option.Some("blood")
+        },
+        Option.None => { assert false },
+    }
+    let empty: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    assert encode_docmap(empty)? == [0x46u8, 0x49u8, 0x42u8, 0x4du8, 1u8, 0u8]
+    assert decode_docmap(encode_docmap(empty)?)? == empty
+}
+
+test "docmap: malformed frames are rejected with a typed error" {
+    let bytes: Vec<u8> = encode_docmap(dmt_rich_doc())?
+    for cut in 0..bytes.len() {
+        assert dmt_status(bytes.slice(0u64, cut)) != "ok"
+    }
+    let extra: Vec<u8> = bytes.clone()
+    extra.push(0u8)
+    assert dmt_status(extra) == "trailing"
+    let bad_magic: Vec<u8> = bytes.clone()
+    bad_magic[1] = 0x58u8
+    assert dmt_status(bad_magic) == "bad-magic"
+    let bad_ver: Vec<u8> = bytes.clone()
+    bad_ver[4] = 2u8
+    assert dmt_status(bad_ver) == "bad-version"
+    // An unsorted key pair is not canonical.
+    let unsorted: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    let raw: Vec<u8> = []
+    raw.push(0x46u8)
+    raw.push(0x49u8)
+    raw.push(0x42u8)
+    raw.push(0x4du8)
+    raw.push(1u8)
+    raw.push(2u8)
+    raw.push(1u8)
+    raw.push(0x62u8)
+    raw.push(0u8)
+    raw.push(1u8)
+    raw.push(1u8)
+    raw.push(0u8)
+    raw.push(1u8)
+    raw.push(0x61u8)
+    raw.push(0u8)
+    raw.push(1u8)
+    raw.push(1u8)
+    raw.push(0u8)
+    assert dmt_status(raw) == "corrupt"
+    assert encode_docmap(unsorted)? == [0x46u8, 0x49u8, 0x42u8, 0x4du8, 1u8, 0u8]
+
+    // Thirty-four levels of nesting: the decoder refuses the frame, the encoder refuses the document.
+    let deep_bytes: Vec<u8> = dmt_deep_frame(34u64)
+    assert dmt_status(deep_bytes) == "corrupt"
+    assert dmt_status(dmt_deep_frame(32u64)) == "ok"
+    let deep_doc: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    for i in 0..34u64 {
+        let wrapper: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+        fibrine.doc.DocMap.set_map(mut wrapper, "n", deep_doc, fibrine.core.Stamp.new(i + 1u64, 1u32))
+        deep_doc = wrapper
+    }
+    let encoded: str = try {
+        let _b: Vec<u8> = encode_docmap(deep_doc)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+    assert encoded == "corrupt"
+}
+
+test "docmap: seeded random documents round-trip canonically" (seed: u64) {
+    let units: Vec<str> = ["a", "b", "é", "→", "😀", "中"]
+    let keys: Vec<str> = ["k0", "k1", "k2", "k3", "k4", "k5"]
+    let s: u64 = seed
+    for trial in 0..8u64 {
+        let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+        for i in 0..6u64 {
+            s = dmt_next(s + trial * 131u64 + i)
+            let kind: u64 = (s >> 40u64) % 4u64
+            if kind == 0u64 {
+                fibrine.doc.DocMap.set_int(mut m, keys[i], ((s >> 20u64) % 2001u64).to_i64() - 1000i64, fibrine.core.Stamp.new(i + 1u64, 1u32))
+            } else if kind == 1u64 {
+                fibrine.doc.DocMap.set_str(mut m, keys[i], units[(s >> 33u64) % 6u64].clone(), fibrine.core.Stamp.new(i + 1u64, 2u32))
+            } else if kind == 2u64 {
+                fibrine.doc.DocMap.set_bool(mut m, keys[i], (s >> 50u64) % 2u64 == 0u64, fibrine.core.Stamp.new(i + 1u64, 3u32))
+            } else {
+                let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(4u32)
+                let n: u64 = 1u64 + (s >> 60u64)
+                for j in 0..n {
+                    let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, units[(i + j) % 6u64].clone())
+                }
+                fibrine.doc.DocMap.set_text(mut m, keys[i], r.rga, fibrine.core.Stamp.new(i + 1u64, 4u32))
+            }
+        }
+        let bytes: Vec<u8> = encode_docmap(m)?
+        let back: fibrine.doc.DocMap = decode_docmap(bytes)?
+        assert back == m
+        assert encode_docmap(back)? == bytes
+    }
+}
