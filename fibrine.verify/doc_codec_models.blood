@@ -1,0 +1,86 @@
+/// fibrine.verify — bounded exhaustive model for the `FIBM` document codec.
+///
+/// Same state space as the `DocMap` merge model (`DocState` / `DocAct`): two replicas over one
+/// scalar key, one container key, two stamps per replica and a two-node text universe. The
+/// invariant is the codec: for both replicas and for their merge, `encode_docmap` succeeds, the
+/// frame decodes back to an equal document, and re-encoding the decoded document reproduces the
+/// same bytes.
+namespace fibrine.verify
+
+/// Decode a `FIBM` frame, `.None` on any typed failure.
+pub fn doc_codec_decode(bytes: [u8]) -> Option<fibrine.doc.DocMap> {
+    try {
+        Option.Some(fibrine.store.decode_docmap(bytes)?)
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+/// Encode a document, `.None` when the encoder refuses it.
+pub fn doc_codec_encode(m: fibrine.doc.DocMap) -> Option<Vec<u8>> {
+    try {
+        Option.Some(fibrine.store.encode_docmap(m)?)
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+/// Round-trip one document: encode, decode, compare and re-encode.
+priv fn doc_codec_roundtrip(m: fibrine.doc.DocMap, mut broken: Vec<verify.FailureId>) {
+    match doc_codec_encode(m) {
+        Option.None => broken.push(verify.FailureId.invariant("fibm-doc", verify.FailureKind.Custom("encode"))),
+        Option.Some { value: bytes } => match doc_codec_decode(bytes) {
+            Option.None => broken.push(verify.FailureId.invariant("fibm-doc", verify.FailureKind.Custom("decode"))),
+            Option.Some { value: back } => {
+                if back != m {
+                    broken.push(verify.FailureId.invariant("fibm-doc", verify.FailureKind.Custom("roundtrip")))
+                }
+                match doc_codec_encode(back) {
+                    Option.None => broken.push(verify.FailureId.invariant("fibm-doc", verify.FailureKind.Custom("re-encode"))),
+                    Option.Some { value: again } => {
+                        if again != bytes {
+                            broken.push(verify.FailureId.invariant("fibm-doc", verify.FailureKind.Custom("canonical")))
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+pub fn doc_codec_check(s: DocState, mut broken: Vec<verify.FailureId>) {
+    doc_codec_roundtrip(s.a, mut broken)
+    doc_codec_roundtrip(s.b, mut broken)
+    doc_codec_roundtrip(fibrine.doc.DocMap.merge(s.a, s.b), mut broken)
+}
+
+@derive(Copy)
+pub struct DocCodecModel {}
+
+impl verify.Named<DocAct> for DocCodecModel {
+    fn action_name(_m: Self, a: DocAct) -> str {
+        verify.Named.action_name(DocModel {}, a)
+    }
+}
+
+impl verify.Model<DocState, DocAct> for DocCodecModel {
+    fn init(_m: Self, mut out: Vec<DocState>) {
+        out.push(DocState {
+            a: fibrine.doc.DocMap.new(),
+            b: fibrine.doc.DocMap.new(),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: DocState, mut out: Vec<DocAct>) { doc_choices(mut out) }
+    fn step(_m: Self, s: DocState, a: DocAct) -> Option<DocState> { doc_step(s, a) }
+    fn check(_m: Self, s: DocState, mut broken: Vec<verify.FailureId>) { doc_codec_check(s, mut broken) }
+}

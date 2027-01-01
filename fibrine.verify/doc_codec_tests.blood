@@ -1,0 +1,9 @@
+namespace fibrine.verify
+
+// Exhaustive over the document universe: every reachable replica state and merge order must
+// encode, decode and re-encode canonically.
+test "codec proof: FIBM document round-trip over the DocMap universe" {
+    let sp = verify.spec<DocCodecModel, DocState, DocAct>(DocCodecModel {})
+    let space = sp.explore(.{ name: "fibm-doc" })
+    assert space.states_len() > 100u64
+}

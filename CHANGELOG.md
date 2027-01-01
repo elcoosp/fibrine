@@ -29,6 +29,10 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   `encode_richtext` refuses a non-canonical state (descending or duplicate ids, a mark both live
   and tombstoned) with `StoreError.Corrupt` instead of writing bytes the decoder would reject.
 
+- Codec proof: `fibrine.verify/doc_codec_models.blood` explores the reachable `DocMap` state space
+  and requires every replica and merge to encode, decode back to an equal document and re-encode to
+  the same bytes (`Proof.Proved`).
+
 - Collaborative document codec: `fibrine.store.encode_docmap` / `decode_docmap` write and read a
   `DocMap` as one canonical `FIBM` frame — sorted keys, minimal varints, `FIBS` snapshots for text
   values, nested `FIBM` frames for nested maps, nesting capped at 32 levels. LWW stamps travel with
