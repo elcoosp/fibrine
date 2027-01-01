@@ -13,7 +13,7 @@ It touches nearly every layer of the library:
 | `fibrine.doc` | `DocMap` with LWW scalars, a recursive nested map, and the RGA body |
 | `fibrine.sync` | `OpLog`, `log_ops`, `sync_round`, `logs_equal`, `replay` |
 | `fibrine.undo` | `UndoStack` local-aware undo of a local edit |
-| `fibrine.persist` | `save_log` / `load_log` round-trip (test, in-memory `SimDisk` + `SimFs`) |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log`, `save_document` / `load_document`, `save_docmap` / `load_docmap` |
 | `fibrine.store` | canonical `encode_log` / `log_digest` content address (test) |
 
 ## Run it
@@ -165,7 +165,8 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
 
 - Documents: `fibrine.store.encode_docmap(m)` / `decode_docmap(bytes)` write and read a `DocMap`
   as one canonical `FIBM` frame (sorted keys, LWW stamps, nested maps, RGA text values), so a whole
-  document can be saved or sent and merged back.
+  document can be saved or sent and merged back; `fibrine.persist.save_docmap` / `load_docmap`
+  do the same through `pkg/kv`.
 - `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
   (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A
   1000-character document is about 5.9 KB (RGA) / 6.9 KB (Fugue) against 10.6 KB / 16.0 KB as an
@@ -188,7 +189,7 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
 | `fibrine.sync` | state vector, `OpLog`, `MerkleIndex`, reconciliation, `pull`/`absorb`/`sync_round`, wire codecs |
 | `fibrine.undo` | local-aware undo/redo (`UndoStack`, `UndoGroup`) |
 | `fibrine.store` | varint-column op-log encoding (`FIBL`), state snapshot (`FIBS`), `FIBD` document container, BLAKE3 content address |
-| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` and `save_document` / `load_document` (capability `.Fs`) |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log`, `save_document` / `load_document` and `save_docmap` / `load_docmap` (capability `.Fs`) |
 | `fibrine.verify` | convergence models and in-language proofs (`pkg/verify`) |
 | `fibrine.obs` | deterministic merge workload and bench |
 | `fibrine.wasm` | wasm32 demo |

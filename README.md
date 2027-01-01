@@ -197,7 +197,7 @@ typed errors.
 | `fibrine.sync` | state vector, `OpLog` (`prune` by stability frontier), `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
 | `fibrine.undo` | local-aware `UndoStack` and `UndoGroup` |
 | `fibrine.store` | varint-column op-log encoding, `FIBS` state snapshot codec, `FIBD` document container, `FIBB` bootstrap handshake, `FIBM` `DocMap` document codec, Snappy frame codec, BLAKE3 content address |
-| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log` (`caps: [.Fs]`) |
+| `fibrine.persist` | `pkg/kv`-backed `save_log` / `load_log`, `save_document` / `load_document`, `save_docmap` / `load_docmap` (`caps: [.Fs]`) |
 | `fibrine.clot` | SQLite operation-log store through the clot ORM |
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
 | `fibrine.obs` | deterministic merge workload, throughput bench and encoding-size report |

@@ -284,3 +284,81 @@ test "persist: seeded random documents round-trip through the kv layer" {
         }
     }
 }
+
+priv fn pz_map() -> fibrine.doc.DocMap {
+    let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_str(mut m, "title", "fibrine", fibrine.core.Stamp.new(1u64, 1u32))
+    fibrine.doc.DocMap.set_int(mut m, "views", -7i64, fibrine.core.Stamp.new(2u64, 2u32))
+    let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "hello")
+    fibrine.doc.DocMap.set_text(mut m, "body", r.rga, fibrine.core.Stamp.new(3u64, 1u32))
+    let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_bool(mut nested, "draft", true, fibrine.core.Stamp.new(4u64, 3u32))
+    fibrine.doc.DocMap.set_map(mut m, "meta", nested, fibrine.core.Stamp.new(5u64, 3u32))
+    m
+}
+
+test "persist: save_docmap/load_docmap round-trips a document" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let m: fibrine.doc.DocMap = pz_map()
+        save_docmap("/persist-map-basic", "doc", m)?
+        let back: Option<fibrine.doc.DocMap> = load_docmap("/persist-map-basic", "doc")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == m
+        assert fibrine.store.encode_docmap(value)? == fibrine.store.encode_docmap(m)?
+    }
+}
+
+test "persist: a document's stored bytes are the canonical FIBM encoding" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let m: fibrine.doc.DocMap = pz_map()
+        save_docmap("/persist-map-raw", "doc", m)?
+        let fetched: Option<Vec<u8>> = pz_get("/persist-map-raw", "doc")?
+        let Option.Some { value } = fetched else { assert false; return }
+        assert value == fibrine.store.encode_docmap(m)?
+    }
+}
+
+test "persist: a missing document key loads as none and a later save overwrites" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let none: Option<fibrine.doc.DocMap> = load_docmap("/persist-map-missing", "doc")?
+        assert none is Option.None
+        let a: fibrine.doc.DocMap = pz_map()
+        let b: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+        fibrine.doc.DocMap.set_str(mut b, "only", "b", fibrine.core.Stamp.new(9u64, 4u32))
+        save_docmap("/persist-map-overwrite", "doc", a)?
+        save_docmap("/persist-map-overwrite", "doc", b)?
+        let back: Option<fibrine.doc.DocMap> = load_docmap("/persist-map-overwrite", "doc")?
+        let Option.Some { value } = back else { assert false; return }
+        assert value == b
+        assert value != a
+    }
+}
+
+test "persist: corrupt stored DocMap bytes surface a decode error" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        pz_put("/persist-map-corrupt", "doc", [0x46u8, 0x49u8, 0x42u8, 0x4du8, 1u8, 1u8, 1u8, 0x61u8])?
+        let status: str = try {
+            let _m: Option<fibrine.doc.DocMap> = load_docmap("/persist-map-corrupt", "doc")?
+            "ok"
+        } catch {
+            fibrine.store.StoreError.BadMagic => "bad-magic",
+            fibrine.store.StoreError.BadVersion(_) => "bad-version",
+            fibrine.store.StoreError.Truncated => "truncated",
+            fibrine.store.StoreError.TrailingBytes => "trailing",
+            fibrine.store.StoreError.Corrupt => "corrupt",
+            kv.Error.Corrupt => "kv-corrupt",
+            kv.Error.Io => "kv-io",
+            kv.Error.CommitUnknown => "kv-commit-unknown",
+            kv.Error.KeyOutOfOrder => "kv-key-order",
+            kv.Error.KeyTooLarge => "kv-key-large",
+            kv.Error.InvalidOption => "kv-invalid-option",
+            kv.Error.Locked => "kv-locked",
+            kv.Error.Poisoned => "kv-poisoned",
+            kv.Error.Exhausted => "kv-exhausted",
+            kv.Error.NotFound => "kv-not-found",
+            kv.Error.Usage => "kv-usage",
+        }
+        assert status == "truncated"
+    }
+}

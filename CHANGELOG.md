@@ -11,6 +11,10 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   covers (a state-vector comparison is not enough: a pruned log keeps its agents' newest records),
   so `plan_bootstrap` answers the next peer with a snapshot instead of a partial delta.
 
+- `fibrine.persist.save_docmap(dir, key, doc)` / `load_docmap(dir, key)` store a collaborative
+  document in `pkg/kv` as its canonical `FIBM` frame; corrupt stored bytes surface a
+  `StoreError`, a missing key loads as `.None`.
+
 - Collaborative document codec: `fibrine.store.encode_docmap` / `decode_docmap` write and read a
   `DocMap` as one canonical `FIBM` frame — sorted keys, minimal varints, `FIBS` snapshots for text
   values, nested `FIBM` frames for nested maps, nesting capped at 32 levels. LWW stamps travel with

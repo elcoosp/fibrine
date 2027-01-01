@@ -9,6 +9,7 @@ Package {
     test_caps: [.Fs]
     deps: [
         Dep { name: "fibrine.core" }
+        Dep { name: "fibrine.doc" }
         Dep { name: "fibrine.sync" }
         Dep { name: "fibrine.store" }
         Dep { name: "kv", source: .Blood, caps: [.Fs] }
