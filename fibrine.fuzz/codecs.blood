@@ -1,13 +1,13 @@
 namespace fibrine.fuzz
 
 /// A random collaborative document: 0..5 keys, each holding a signed int, a string, a bool, a
-/// one-level nested map or a text value of 0..4 characters.
+/// one-level nested map, a rich-text value or a text value of 0..4 characters.
 priv fn random_doc(mut tape: std.Tape) -> fibrine.doc.DocMap {
     let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
     let n: u64 = tape.uint_span(0u64, 5u64)
     for i in 0..n {
         let key: str = "k${i}"
-        let kind: u64 = tape.uint_span(0u64, 4u64)
+        let kind: u64 = tape.uint_span(0u64, 5u64)
         let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(tape.uint_span(1u64, 8u64), 1u32)
         if kind == 0u64 {
             let raw: i64 = tape.uint_span(0u64, 2000u64).to_i64()
@@ -16,6 +16,12 @@ priv fn random_doc(mut tape: std.Tape) -> fibrine.doc.DocMap {
             fibrine.doc.DocMap.set_str(mut m, key, "v${i}", stamp)
         } else if kind == 2u64 {
             fibrine.doc.DocMap.set_bool(mut m, key, tape.uint_span(0u64, 1u64) == 1u64, stamp)
+        } else if kind == 5u64 {
+            let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+            let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "ab")
+            let _m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Bold, stamp)
+            let _d: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.delete(mut rt, 0u64, 1u64)
+            fibrine.doc.DocMap.set_richtext(mut m, key, fibrine.richtext.RichText.value(rt), stamp)
         } else if kind == 4u64 {
             let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
             fibrine.doc.DocMap.set_int(mut nested, "n", tape.uint_span(0u64, 100u64).to_i64() - 50i64, stamp)

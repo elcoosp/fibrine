@@ -13,6 +13,8 @@
 /// tag 2 Str  : uleb len + utf8 bytes
 /// tag 3 Text : uleb len + a `FIBS` RGA snapshot
 /// tag 4 Map  : uleb len + a nested `FIBM` frame
+/// tag 5 RichText : uleb len + a `FIBR` frame of the value (rendered through a replica for
+///                  agent 0, whose identity and clock are not part of the value)
 /// ```
 ///
 /// Entries are strictly ascending by key (the `DocMap` order), every integer is a minimal varint,
@@ -135,6 +137,12 @@ priv fn dm_encode(m: fibrine.doc.DocMap, depth: u64) -> Vec<u8> fails { StoreErr
                 dm_put_uleb(mut out, snap.len())
                 for x in snap { out.push(x) }
             },
+            fibrine.doc.Value.RichText { value } => {
+                out.push(5u8)
+                let rframe: Vec<u8> = encode_richtext(fibrine.richtext.RichTextValue.replica(value, 0u32))?
+                dm_put_uleb(mut out, rframe.len())
+                for x in rframe { out.push(x) }
+            },
             fibrine.doc.Value.Map { map } => {
                 out.push(4u8)
                 let nested: Vec<u8> = dm_encode(map, depth + 1u64)?
@@ -222,6 +230,21 @@ priv fn dm_decode_at(bytes: [u8], at0: u64, depth: u64) -> (fibrine.doc.DocMap, 
                 entries.push(fibrine.doc.Entry {
                     key: key,
                     value: fibrine.doc.Value.Text { rga: rga },
+                    stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+                })
+                at = at7
+            },
+            5u8 => {
+                let (vlen, at5) = dm_take_uleb(bytes, at4)?
+                if vlen > bytes.len() - at5 { fail StoreError.Truncated }
+                let rbytes: [u8] = bytes[at5..at5 + vlen]
+                let rt: fibrine.richtext.RichText = decode_richtext(rbytes, 0u32)?
+                let (time, at6) = dm_take_uleb(bytes, at5 + vlen)?
+                let (agent, at7) = dm_take_uleb(bytes, at6)?
+                if agent > 4294967295u64 { fail StoreError.Corrupt }
+                entries.push(fibrine.doc.Entry {
+                    key: key,
+                    value: fibrine.doc.Value.RichText { value: fibrine.richtext.RichText.value(rt) },
                     stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
                 })
                 at = at7

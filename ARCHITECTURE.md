@@ -57,7 +57,7 @@ fibrine.obs       deterministic merge workload + throughput bench
 ```
 
 Dependency direction is strictly downward: `core` depends on nothing, `text` on `core`, `doc` on
-`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`+`text`+`doc`+`richtext`,
+`core`+`text`+`richtext`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`+`text`+`doc`+`richtext`,
 `verify` on `core`+`text`+`verify`.
 
 ### 2.1 Canonical shapes
@@ -162,7 +162,9 @@ id in the state, so the next local operation sorts after everything it holds.
 
 `FIBM` (`fibrine.store/docmap.blood`) is the whole collaborative document as one frame: a
 `fibrine.doc.DocMap` with its keys sorted, each entry's LWW stamp, `FIBS` snapshots for text
-values and nested `FIBM` frames for nested maps, nesting capped at 32 levels on both sides. The
+values, `FIBR` frames for rich-text values (`RichTextValue`, which carries no replica bookkeeping
+so it round-trips and merges commutatively) and nested `FIBM` frames for nested maps, nesting
+capped at 32 levels on both sides. The
 decoder accepts only the byte-canonical form (`encode(decode(b)) == b`); canonical *order inside*
 a text value is the `FIBS` snapshot decoder's business, not this frame's.
 
@@ -183,7 +185,7 @@ restores the deleted ones; redo re-applies. Remote edits are untouched: undo is 
 | `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
 | `Fugue text` | 4 nodes (root, right child, left child, anchored child), deletes, merges | `Proof.Proved` |
 | `rich-text marks` | 3 text nodes + 1 mark op, deletes, merges | `Proof.Proved` |
-| `DocMap` | 2 keys, scalars + nested map + text, both replicas (2889 states) | `Proof.Proved` |
+| `DocMap` | 3 keys, scalars + nested map + text + rich-text value, both replicas (61 981 states) | `Proof.Proved` |
 
 Beyond convergence, `fibrine.verify` holds:
 

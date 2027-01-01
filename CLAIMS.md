@@ -11,7 +11,7 @@ Every claim below names where it is checked. A claim without a check is not made
 | LWW-map same laws | `fibrine.verify`: `LWW-map` | proven |
 | RGA text sequence same laws over the 4-node universe | `fibrine.verify`: `RGA text sequence` | proven |
 | Fugue text sequence (maximal non-interleaving) same laws | `fibrine.verify`: `Fugue text sequence` | proven |
-| Collaborative document (`DocMap`: LWW scalars, nested maps, text values) same laws | `fibrine.verify`: `DocMap` (2889 states) | proven |
+| Collaborative document (`DocMap`: LWW scalars, nested maps, text values, rich-text values) same laws | `fibrine.verify`: `DocMap` (61 981 states) | proven |
 | Fugue: concurrent block inserts stay contiguous (non-interleaving) | `fibrine.text` tests `fugue: concurrent block inserts … never interleave` + seeded property test | tested |
 | Sync: a peer receives exactly the operations it lacks (Merkle range reconciliation) | `fibrine.sync` tests + `fibrine.verify.reconcile` | tested |
 | Sync: dropped, duplicated and reordered messages still converge | `fibrine.sync` test `dropped, duplicated and reordered deliveries still converge` | tested |
@@ -27,6 +27,7 @@ Every claim below names where it is checked. A claim without a check is not made
 | Rich-text state codec: `encode_richtext` / `decode_richtext` round-trip sequence, marks and tombstones to byte-canonical frames (the encoder refuses a non-canonical state), advance the decoded replica's clock past every held id (characters, origins, RGA tombstones, mark ids, anchors, stamps, tombstoned ids), and reject truncations, trailing bytes, bad magic/version, duplicate or descending ids and a live mark that is also tombstoned | `fibrine.store/richtext_tests.blood` (5 tests) | tested |
 | `FIBR` rich-text codec round-trip, canonical bytes and clock discipline (the decoded clock is at least every id time in the state) over the reachable `RichText` universe | `fibrine.verify`: `codec proof: FIBR rich-text round-trip over the RichText universe` (`Proof.Proved`) | proven |
 | `FIBM` document codec round-trip and canonical bytes over the reachable `DocMap` universe | `fibrine.verify`: `codec proof: FIBM document round-trip over the DocMap universe` (`Proof.Proved`) | proven |
+| Documents can hold a rich-text value: `RichTextValue` merges commutatively (via `RichText.merge`), `RichTextValue.replica` re-binds it with the clock past every id it holds, `DocMap.merge` merges it, and the `FIBM` frame round-trips it | `fibrine.verify` `DocMap` convergence proof and `codec proof: FIBM document round-trip...` (universe includes a distinct rich-text value per replica), `fibrine.richtext` `richtext value:` test, `fibrine.store` `docmap:` tests | proven |
 | Log compaction: `OpLog.prune(log, stable)` drops exactly the records a causal stability frontier (the meet of the replicas' state vectors) covers, keeps the rest canonical, and a pruned log answers a newcomer with a snapshot (`OpLog.is_complete` false on a gap) | `fibrine.sync` `prune:` test + `fibrine.store` `pruned log` test | tested |
 | Op-log columnar encoding is canonical (`encode(decode(encode(x))) == encode(x)`) | `fibrine.store` test | tested |
 | Persistence: `fibrine.persist.save_log` / `load_log` over `pkg/kv` round-trips a log and surfaces corrupt bytes | `fibrine.persist` tests + seeded fuzz | tested |

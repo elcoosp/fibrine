@@ -20,6 +20,15 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   surface a `StoreError`, a missing key loads as `.None`. Hostile-input tests cover the `FIBR`
   decoder (random buffers, frame-shaped garbage, every truncation, bit flips).
 
+- Rich text as a document value: `RichTextValue` is the bookkeeping-free state of a rich text (the
+  sequence, the live marks and the tombstones). `RichText.value(rt)` takes it, `RichTextValue.replica(v,
+  agent)` re-binds it to a replica with the Lamport clock at the highest id time in the state and
+  the counter at the highest id sequence for that agent, and `RichTextValue.merge` delegates to
+  `RichText.merge` — so it merges commutatively whoever wrote it. `DocMap` gains the value kind
+  (`DocMap.set_richtext` / `get_richtext`, merged recursively like text and nested maps), and the
+  `FIBM` frame carries it under tag 5 as a `FIBR` frame. The `DocMap` convergence and codec proofs
+  now write a distinct rich-text value per replica and still return `Proof.Proved`.
+
 - Rich-text state codec: `fibrine.store.encode_richtext` / `decode_richtext(bytes, agent)` write
   and read a `fibrine.richtext.RichText` as one canonical `FIBR` frame — a `FIBS` sequence snapshot,
   the live marks sorted by id (Bold, Italic, Link href, Comment id with their anchors and stamps)

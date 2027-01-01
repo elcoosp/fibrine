@@ -122,3 +122,33 @@ test "richtext: deterministic ordering of marks and spans" {
     let m: RichText = RichText.merge(a, a)
     assert m.marks == a.marks
 }
+
+test "richtext value: a value re-binds to an agent with its clock past every id it holds" {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "ab")
+    let m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 2u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    let _del: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.delete(mut rt, 0u64, 1u64)
+    let v: fibrine.richtext.RichTextValue = fibrine.richtext.RichText.value(rt)
+    // The value carries no replica bookkeeping.
+    assert fibrine.richtext.RichTextValue.text(v) == "b"
+    assert v.marks.len() == 1u64
+    let bound: fibrine.richtext.RichText = fibrine.richtext.RichTextValue.replica(v, 7u32)
+    assert bound.agent == 7u32
+    assert fibrine.richtext.RichText.same(bound, rt)
+    assert bound.clock.time >= 3u64
+    let ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut bound, 0u64, "Z")
+    match ops[0u64] {
+        fibrine.text.TextOp.Insert { id, .. } => {
+            assert id.agent == 7u32
+            assert id.time > 3u64
+        },
+        fibrine.text.TextOp.Delete { .. } => { assert false },
+    }
+    let _ = m
+    // Merging two values is commutative and idempotent.
+    let other: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(2u32)
+    let _o2: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut other, 0u64, "c")
+    let v2: fibrine.richtext.RichTextValue = fibrine.richtext.RichText.value(other)
+    assert fibrine.richtext.RichTextValue.merge(v, v2) == fibrine.richtext.RichTextValue.merge(v2, v)
+    assert fibrine.richtext.RichTextValue.merge(v, v) == v
+}

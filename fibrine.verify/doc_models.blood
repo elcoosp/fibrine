@@ -29,6 +29,16 @@ priv fn doc_text_rga(n: u8) -> fibrine.text.Rga {
     r
 }
 
+/// A rich-text value of the universe: one character (different per replica) with a bold mark
+/// written by the replica that produced it.
+priv fn doc_rich_text(replica: u32, variant: u8) -> fibrine.richtext.RichTextValue {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(replica)
+    let ch: str = if variant == 0u8 { "a" } else { "b" }
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, ch)
+    let _m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, replica))
+    fibrine.richtext.RichText.value(rt)
+}
+
 priv fn doc_stamp(time: u8, agent: u32) -> fibrine.core.Stamp {
     fibrine.core.Stamp.new(time.to_u64(), agent)
 }
@@ -58,6 +68,8 @@ pub enum DocAct {
     SetMapB { time: u8 }
     SetTextA { node: u8, time: u8 }
     SetTextB { node: u8, time: u8 }
+    SetRichTextA { agent: u8, time: u8 }
+    SetRichTextB { agent: u8, time: u8 }
     MergeAB
     MergeBA
 }
@@ -76,6 +88,8 @@ impl verify.Named<DocAct> for DocModel {
             DocAct.SetMapB { time } => "setMapB @t${time}",
             DocAct.SetTextA { node, time } => "setTextA ${node}@t${time}",
             DocAct.SetTextB { node, time } => "setTextB ${node}@t${time}",
+            DocAct.SetRichTextA { agent, time } => "setRichTextA ${agent}@t${time}",
+            DocAct.SetRichTextB { agent, time } => "setRichTextB ${agent}@t${time}",
             DocAct.MergeAB => "mergeAB",
             DocAct.MergeBA => "mergeBA",
         }
@@ -87,44 +101,54 @@ pub fn doc_step(s: DocState, a: DocAct) -> Option<DocState> {
         DocAct.SetIntA { value, time } => {
             let na: fibrine.doc.DocMap = s.a.clone()
             fibrine.doc.DocMap.set_int(mut na, "k", value, doc_stamp(time, 1u32))
-            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: false, b_got_a: false })
         },
         DocAct.SetIntB { value, time } => {
             let nb: fibrine.doc.DocMap = s.b.clone()
             fibrine.doc.DocMap.set_int(mut nb, "k", value, doc_stamp(time, 2u32))
-            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: false })
         },
         DocAct.SetStrA { flavor, time } => {
             let na: fibrine.doc.DocMap = s.a.clone()
             let text: str = if flavor == 0u8 { "a" } else { "b" }
             fibrine.doc.DocMap.set_str(mut na, "k", text, doc_stamp(time, 1u32))
-            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: false, b_got_a: false })
         },
         DocAct.SetStrB { flavor, time } => {
             let nb: fibrine.doc.DocMap = s.b.clone()
             let text: str = if flavor == 0u8 { "a" } else { "b" }
             fibrine.doc.DocMap.set_str(mut nb, "k", text, doc_stamp(time, 2u32))
-            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: false })
         },
         DocAct.SetMapA { time } => {
             let na: fibrine.doc.DocMap = s.a.clone()
             doc_set_map(mut na, time, 1u32)
-            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: false, b_got_a: false })
         },
         DocAct.SetMapB { time } => {
             let nb: fibrine.doc.DocMap = s.b.clone()
             doc_set_map(mut nb, time, 2u32)
-            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: false })
         },
         DocAct.SetTextA { node, time } => {
             let na: fibrine.doc.DocMap = s.a.clone()
             fibrine.doc.DocMap.set_text(mut na, "c", doc_text_rga(node), doc_stamp(time, 1u32))
-            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: s.a_got_b, b_got_a: false })
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: false, b_got_a: false })
         },
         DocAct.SetTextB { node, time } => {
             let nb: fibrine.doc.DocMap = s.b.clone()
             fibrine.doc.DocMap.set_text(mut nb, "c", doc_text_rga(node), doc_stamp(time, 2u32))
-            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: s.b_got_a })
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: false })
+        },
+        DocAct.SetRichTextA { agent, time } => {
+            let na: fibrine.doc.DocMap = s.a.clone()
+            fibrine.doc.DocMap.set_richtext(mut na, "r", doc_rich_text(1u32, agent), doc_stamp(time, 1u32))
+            Option.Some(DocState { a: na, b: s.b.clone(), a_got_b: false, b_got_a: false })
+        },
+        DocAct.SetRichTextB { agent, time } => {
+            let nb: fibrine.doc.DocMap = s.b.clone()
+            fibrine.doc.DocMap.set_richtext(mut nb, "r", doc_rich_text(2u32, agent), doc_stamp(time, 2u32))
+            Option.Some(DocState { a: s.a.clone(), b: nb, a_got_b: false, b_got_a: false })
         },
         DocAct.MergeAB => Option.Some(DocState {
             a: fibrine.doc.DocMap.merge(s.a, s.b),
@@ -157,6 +181,10 @@ pub fn doc_choices(mut out: Vec<DocAct>) {
     for node: u8 in 0..2u8 {
         out.push(DocAct.SetTextA { node: node, time: node + 1u8 })
         out.push(DocAct.SetTextB { node: node, time: node + 1u8 })
+    }
+    for agent: u8 in 0..2u8 {
+        out.push(DocAct.SetRichTextA { agent: agent, time: 1u8 })
+        out.push(DocAct.SetRichTextB { agent: agent, time: 1u8 })
     }
     out.push(DocAct.MergeAB)
     out.push(DocAct.MergeBA)

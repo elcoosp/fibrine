@@ -170,6 +170,10 @@ fibrine.store.apply_bootstrap_rga(mut receiver_replica, mut receiver_log, mut re
 - Rich text: `fibrine.store.encode_richtext(rt)` / `decode_richtext(bytes, agent)` do the same for a
   `RichText` (sequence snapshot, marks, tombstones) and advance the decoded replica's clock past
   every id it holds; `fibrine.persist.save_richtext` / `load_richtext` store it through `pkg/kv`.
+  A document holds the bookkeeping-free value: `DocMap.set_richtext(mut doc, "body",
+  RichText.value(rt), stamp)`, read it back with `DocMap.get_richtext(doc, "body")`, and edit it
+  through `RichTextValue.replica(value, agent)`, which re-binds it to a replica with the clock past
+  every id the value holds.
 - `encode_rga_snapshot` / `encode_fugue_snapshot` write the character table in canonical order
   (ids, code points, deleted bitmap, origin back-distances, tombstones) — no op history. A
   1000-character document is about 5.9 KB (RGA) / 6.9 KB (Fugue) against 10.6 KB / 16.0 KB as an

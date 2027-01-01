@@ -69,6 +69,11 @@ priv fn dmt_rich_doc() -> fibrine.doc.DocMap {
     let _del: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.delete(mut r, 5u64, 1u64)
     fibrine.doc.DocMap.set_text(mut m, "body", r.rga, fibrine.core.Stamp.new(7u64, 1u32))
 
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(2u32)
+    let _rops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "bold")
+    let _rm: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 4u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 2u32))
+    fibrine.doc.DocMap.set_richtext(mut m, "format", fibrine.richtext.RichText.value(rt), fibrine.core.Stamp.new(12u64, 2u32))
+
     let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
     fibrine.doc.DocMap.set_str(mut nested, "lang", "blood", fibrine.core.Stamp.new(8u64, 3u32))
     let inner: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
@@ -97,6 +102,14 @@ test "docmap: every value kind round-trips canonically" {
         Option.Some(rga) => {
             assert fibrine.text.Rga.text(rga) == "helloworld"
             assert rga.chars.len() == 11u64
+        },
+        Option.None => { assert false },
+    }
+    let fmt: Option<fibrine.richtext.RichTextValue> = fibrine.doc.DocMap.get_richtext(back, "format")
+    match fmt {
+        Option.Some { value: v } => {
+            assert fibrine.richtext.RichTextValue.text(v) == "bold"
+            assert v.marks.len() == 1u64
         },
         Option.None => { assert false },
     }

@@ -1,8 +1,8 @@
 /// fibrine.doc — the collaborative document.
 ///
 /// A document is a [[DocMap]] from `str` to a [[Value]]. Scalars (`Bool`, `Int`, `Str`) are
-/// last-writer-wins by the write's stamp; `Text` and `Map` merge recursively, so concurrent edits
-/// inside them are preserved. `merge` is commutative, idempotent and associative by construction
+/// last-writer-wins by the write's stamp; `Text`, `RichText` and `Map` merge recursively, so
+/// concurrent edits inside them are preserved. `merge` is commutative, idempotent and associative by construction
 /// (per-key LWW over a join semilattice, keys kept sorted).
 namespace fibrine.doc
 
@@ -13,6 +13,7 @@ pub enum Value {
     Int { value: i64 }
     Str { value: str }
     Text { rga: fibrine.text.Rga }
+    RichText { value: fibrine.richtext.RichTextValue }
     Map { map: DocMap }
 }
 
@@ -90,6 +91,12 @@ pub fn DocMap.set_map(mut m: DocMap, key: str, nested: DocMap, stamp: fibrine.co
     DocMap.put(mut m, key, Value.Map { map: nested.clone() }, stamp)
 }
 
+/// Store a rich-text value under `key`. Read it back with `get_richtext`; edit it through
+/// `RichTextValue.replica(value, agent)`.
+pub fn DocMap.set_richtext(mut m: DocMap, key: str, move value: fibrine.richtext.RichTextValue, stamp: fibrine.core.Stamp) {
+    DocMap.put(mut m, key, Value.RichText { value: value }, stamp)
+}
+
 /// Store a collaborative text under `key`.
 pub fn DocMap.set_text(mut m: DocMap, key: str, rga: fibrine.text.Rga, stamp: fibrine.core.Stamp) {
     DocMap.put(mut m, key, Value.Text { rga: rga.clone() }, stamp)
@@ -127,11 +134,20 @@ pub fn DocMap.get_text(m: DocMap, key: str) -> Option<fibrine.text.Rga> {
     }
 }
 
+/// The rich-text value held under `key`, if the key holds one.
+pub fn DocMap.get_richtext(m: DocMap, key: str) -> Option<fibrine.richtext.RichTextValue> {
+    match DocMap.lookup(m, key) {
+        Option.Some(e) => match e.value { Value.RichText { value } => Option.Some(value), _ => Option.None },
+        Option.None => Option.None,
+    }
+}
+
 /// Merge two values of the same kind: containers merge recursively; `b` wins a scalar conflict
 /// (the caller already compared the entry stamps).
 pub fn merge_value(a: Value, b: Value) -> Value {
     match (a, b) {
         (Value.Text { rga }, Value.Text { rga: rga_b }) => Value.Text { rga: fibrine.text.Rga.merge(fibrine.text.Rga.duplicate(rga), rga_b) },
+        (Value.RichText { value }, Value.RichText { value: value_b }) => Value.RichText { value: fibrine.richtext.RichTextValue.merge(value, value_b) },
         (Value.Map { map }, Value.Map { map: map_b }) => Value.Map { map: DocMap.merge(DocMap { entries: map.entries.clone() }, map_b) },
         (_, other) => other.clone(),
     }
@@ -141,6 +157,7 @@ pub fn merge_value(a: Value, b: Value) -> Value {
 priv fn mergeable_pair(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value.Text { .. }, Value.Text { .. }) => true,
+        (Value.RichText { .. }, Value.RichText { .. }) => true,
         (Value.Map { .. }, Value.Map { .. }) => true,
         _ => false,
     }

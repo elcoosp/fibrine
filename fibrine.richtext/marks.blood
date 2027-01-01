@@ -290,6 +290,78 @@ pub fn RichText.merge(a: RichText, b: RichText) -> RichText {
     }
 }
 
+/// The replicated state of a rich text without the replica bookkeeping: the sequence, the live
+/// marks and the tombstoned mark ids. This is the value form a document stores and a frame
+/// carries; it has no agent, so it merges commutatively whoever wrote it.
+@derive(Eq, Hash, Show)
+pub struct RichTextValue {
+    pub rga: fibrine.text.Rga
+    pub marks: Vec<MarkOp>
+    pub removed: Vec<fibrine.core.OpId>
+}
+
+/// The value form of a rich text: its sequence, its live marks and its tombstones.
+pub fn RichText.value(rt: RichText) -> RichTextValue {
+    RichTextValue { rga: rt.rga.clone(), marks: rt.marks.clone(), removed: rt.removed.clone() }
+}
+
+/// The value form as a replica for `agent`, with the Lamport clock at the highest id time in the
+/// state and the sequence counter at the highest id sequence for `agent`, so the next local
+/// operation cannot mint an id the state already holds.
+pub fn RichTextValue.replica(v: RichTextValue, agent: u32) -> RichText {
+    let rt: RichText = RichText {
+        agent: agent,
+        clock: fibrine.core.Lamport.new(),
+        seq: 0u64,
+        rga: v.rga.clone(),
+        marks: v.marks.clone(),
+        removed: v.removed.clone(),
+    }
+    let time: u64 = 0u64
+    let seq: u64 = 0u64
+    for c in rt.rga.chars {
+        if c.id.time > time { time = c.id.time }
+        if c.id.agent == agent && c.id.seq > seq { seq = c.id.seq }
+        match c.origin {
+            Option.Some(o) => {
+                if o.time > time { time = o.time }
+                if o.agent == agent && o.seq > seq { seq = o.seq }
+            },
+            Option.None => (),
+        }
+    }
+    for t in rt.rga.tombstones {
+        if t.time > time { time = t.time }
+        if t.agent == agent && t.seq > seq { seq = t.seq }
+    }
+    for m in rt.marks {
+        if m.id.time > time { time = m.id.time }
+        if m.id.agent == agent && m.id.seq > seq { seq = m.id.seq }
+        if m.start.time > time { time = m.start.time }
+        if m.start.agent == agent && m.start.seq > seq { seq = m.start.seq }
+        if m.end.time > time { time = m.end.time }
+        if m.end.agent == agent && m.end.seq > seq { seq = m.end.seq }
+        if m.stamp.time > time { time = m.stamp.time }
+    }
+    for id in rt.removed {
+        if id.time > time { time = id.time }
+        if id.agent == agent && id.seq > seq { seq = id.seq }
+    }
+    rt.clock = fibrine.core.Lamport { time: time }
+    rt.seq = seq
+    rt
+}
+
+/// Merge two values: the sequences merge and the mark sets union (LWW by id, tombstones win).
+pub fn RichTextValue.merge(a: RichTextValue, b: RichTextValue) -> RichTextValue {
+    RichText.value(RichText.merge(RichTextValue.replica(a, 0u32), RichTextValue.replica(b, 0u32)))
+}
+
+/// The visible text of a value.
+pub fn RichTextValue.text(v: RichTextValue) -> str {
+    RichText.text(RichTextValue.replica(v, 0u32))
+}
+
 /// Whether two rich texts hold the same replicated state (sequence, marks and tombstones). Local
 /// bookkeeping — replica agent, clock and sequence counter — is ignored.
 pub fn RichText.same(a: RichText, b: RichText) -> bool {

@@ -193,7 +193,7 @@ typed errors.
 | `fibrine.core` | `Lww`, `Mv`, `OrSet` (add-wins), `PnCounter`, `LwwMap`, `Lamport`, `OpId`, `Stamp` |
 | `fibrine.text` | `Fugue` and `Rga` sequences, replicas, ops, stable positions, tombstones, state merge |
 | `fibrine.richtext` | Peritext-style marks (bold, italic, link, comment) |
-| `fibrine.doc` | `DocMap` collaborative document |
+| `fibrine.doc` | `DocMap` collaborative document (LWW scalars, nested maps, RGA text, rich-text values) |
 | `fibrine.sync` | state vector, `OpLog` (`prune` by stability frontier), `MerkleIndex`, `reconcile`, `pull` / `absorb` / `sync_round`, inclusion proofs |
 | `fibrine.undo` | local-aware `UndoStack` and `UndoGroup` |
 | `fibrine.store` | varint-column op-log encoding, `FIBS` state snapshot codec, `FIBD` document container, `FIBB` bootstrap handshake, `FIBM` `DocMap` document codec, `FIBR` rich-text codec, Snappy frame codec, BLAKE3 content address |
