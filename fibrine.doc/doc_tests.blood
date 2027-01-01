@@ -4,6 +4,17 @@ priv fn st(time: u64, agent: u32) -> fibrine.core.Stamp {
     fibrine.core.Stamp.new(time, agent)
 }
 
+priv fn doc_value(d: DocMap, key: str) -> fibrine.richtext.RichTextValue {
+    match DocMap.get_richtext(d, key) {
+        Option.Some { value: v } => v,
+        Option.None => fibrine.richtext.RichTextValue {
+            rga: fibrine.text.Rga.new(),
+            marks: Vec.new<fibrine.richtext.MarkOp>(),
+            removed: Vec.new<fibrine.core.OpId>(),
+        },
+    }
+}
+
 test "doc: scalar writes are last-writer-wins and merge symmetrically" {
     let a: DocMap = DocMap.new()
     let b: DocMap = DocMap.new()
@@ -51,4 +62,54 @@ test "doc: concurrent text inside two replicas merges to the same string" {
     let body: Option<fibrine.text.Rga> = DocMap.get_text(merged, "body")
     let rga: fibrine.text.Rga = body ?? fibrine.text.Rga.new()
     assert fibrine.text.Rga.text(rga) == "abcdEF"
+}
+
+test "doc: two replicas edit one stored rich-text value and both edits survive the merge" {
+    let seed: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(9u32)
+    let _sops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut seed, 0u64, "hi")
+    let stored: DocMap = DocMap.new()
+    DocMap.set_richtext(mut stored, "body", fibrine.richtext.RichText.value(seed), st(1u64, 9u32))
+
+    // Both replicas hold the same document and each re-binds the stored value to its own agent
+    // before editing.
+    let doc_a: DocMap = stored.clone()
+    let doc_b: DocMap = stored.clone()
+    let va: fibrine.richtext.RichTextValue = doc_value(doc_a, "body")
+    let vb: fibrine.richtext.RichTextValue = doc_value(doc_b, "body")
+    let ra: fibrine.richtext.RichText = fibrine.richtext.RichTextValue.replica(va, 1u32)
+    let rb: fibrine.richtext.RichText = fibrine.richtext.RichTextValue.replica(vb, 2u32)
+    let _a: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut ra, 2u64, "A")
+    let _b: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rb, 2u64, "B")
+
+    // Both edits carry fresh ids: one replica's value never mints an id it already holds.
+    let merged_value: fibrine.richtext.RichTextValue = fibrine.richtext.RichTextValue.merge(
+        fibrine.richtext.RichText.value(ra),
+        fibrine.richtext.RichText.value(rb),
+    )
+    let text_a: str = fibrine.richtext.RichTextValue.text(fibrine.richtext.RichText.value(ra))
+    let text_b: str = fibrine.richtext.RichTextValue.text(fibrine.richtext.RichText.value(rb))
+    assert text_a == "hiA"
+    assert text_b == "hiB"
+    let merged_text: str = fibrine.richtext.RichTextValue.text(merged_value)
+    assert merged_text.len() == 4u64
+    assert merged_text.starts_with("hi")
+    assert merged_text.contains("A")
+    assert merged_text.contains("B")
+
+    // The same holds when the edits are written back into the document: rich-text values are
+    // containers, so the merge unions them and both edits survive, whichever side merges first.
+    let doc_a2: DocMap = doc_a.clone()
+    let doc_b2: DocMap = doc_b.clone()
+    DocMap.set_richtext(mut doc_a2, "body", fibrine.richtext.RichText.value(ra), st(2u64, 1u32))
+    DocMap.set_richtext(mut doc_b2, "body", fibrine.richtext.RichText.value(rb), st(2u64, 2u32))
+    let won: DocMap = DocMap.merge(doc_a2, doc_b2)
+    assert DocMap.merge(doc_b2, doc_a2) == won
+    let both: fibrine.richtext.RichTextValue = doc_value(won, "body")
+    assert fibrine.richtext.RichTextValue.text(both) == "hiBA"
+    assert DocMap.merge(won, doc_a2) == won
+
+    // Re-binding the same value twice to the same agent is repeatable: the same value comes out.
+    let again: fibrine.richtext.RichText = fibrine.richtext.RichTextValue.replica(va, 1u32)
+    let _c: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut again, 2u64, "A")
+    assert fibrine.richtext.RichText.value(again) == fibrine.richtext.RichText.value(ra)
 }

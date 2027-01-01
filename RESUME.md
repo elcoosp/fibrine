@@ -3,7 +3,7 @@
 Head: `main` (latest wave X/Y docs sweep, 2027-01-01); tag
 `v0.1.0` = `1f09406` (GitHub release created 2026-12-28). Toolchain Blood 0.0.30
 (`workspace.blood`). Gates last run green at this tree: `blood check`, `blood lint` (0 findings),
-`blood test` **305 test declarations**, all green (core 13, text 48, doc 7, sync 43, undo 17,
+`blood test` **306 test declarations**, all green (core 13, text 48, doc 8, sync 43, undo 17,
 store 67, persist 23, richtext 9, clot 6, verify 60, fuzz 7, obs 2, wasm 1, collab-doc 4),
 17 `Proof.Proved` models, differential 11/11, fuzz gate 7×2048 failures=0, demo30 converged.
 
@@ -34,7 +34,7 @@ store 67, persist 23, richtext 9, clot 6, verify 60, fuzz 7, obs 2, wasm 1, coll
 ## Next actions after restart
 
 1. `export PATH="$HOME/.blood/bin:$PATH" && export BLOOD_TOOLCHAIN=local && blood check && blood
-   lint && blood test` — expect check ok, 0 findings, 305 passed. On a loaded host set
+   lint && blood test` — expect check ok, 0 findings, 306 passed. On a loaded host set
    `BLOOD_TEST_TIMEOUT_MS=240000`: at the 30 s default the heavy proof tests time out with no
    defect behind it.
 2. `gh run list --workflow=ci.yml --limit 3` — confirm the latest run is green. CI is billing

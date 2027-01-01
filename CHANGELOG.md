@@ -25,6 +25,13 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   version pins, badge and CI installer URLs were bumped by hand. No source change; `blood check`
   ok, `blood lint` 0 findings, 305 tests pass on 0.0.30.
 
+- A document's rich-text value re-binds cleanly to two replicas: deriving `RichText` from one
+  stored value with `RichTextValue.replica(value, 1)` and `(value, 2)`, editing each and merging
+  keeps both edits (`"hiBA"`): each replica re-binds to its own agent with the clock past every
+  id the value holds, so the two inserts mint distinct ids. A
+  `fibrine.doc` test pins the round trip, the document-level union and the repeatability of a
+  re-bind.
+
 - Rich text as a document value: `RichTextValue` is the bookkeeping-free state of a rich text (the
   sequence, the live marks and the tombstones). `RichText.value(rt)` takes it, `RichTextValue.replica(v,
   agent)` re-binds it to a replica with the Lamport clock at the highest id time in the state and
