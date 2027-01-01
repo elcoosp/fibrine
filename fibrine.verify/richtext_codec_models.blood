@@ -1,0 +1,127 @@
+/// fibrine.verify — bounded exhaustive model for the `FIBR` rich-text codec.
+///
+/// Same state space as the `RichText` merge model (`RichTextState` / `RichTextAct`): two replicas
+/// over three fixed nodes and one fixed mark. The invariants are the codec (encode, decode back to
+/// the same replicated state, re-encode the same bytes) and the clock discipline the decoder
+/// promises: the decoded replica's Lamport clock is at least the highest time in the state, so the
+/// next local operation cannot mint an id at or before one the state already holds.
+namespace fibrine.verify
+
+/// Encode a rich text, `.None` when the encoder refuses it.
+pub fn rtext_codec_encode(rt: fibrine.richtext.RichText) -> Option<Vec<u8>> {
+    try {
+        Option.Some(fibrine.store.encode_richtext(rt)?)
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+/// Decode a `FIBR` frame for `agent`, `.None` on any typed failure.
+pub fn rtext_codec_decode(bytes: [u8], agent: u32) -> Option<fibrine.richtext.RichText> {
+    try {
+        Option.Some(fibrine.store.decode_richtext(bytes, agent)?)
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion(_) => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+/// The highest Lamport time anywhere in the state.
+priv fn rtext_max_time(rt: fibrine.richtext.RichText) -> u64 {
+    let t: u64 = 0u64
+    for c in rt.rga.chars {
+        if c.id.time > t { t = c.id.time }
+        match c.origin {
+            Option.Some(o) => { if o.time > t { t = o.time } },
+            Option.None => (),
+        }
+    }
+    for x in rt.rga.tombstones {
+        if x.time > t { t = x.time }
+    }
+    for m in rt.marks {
+        if m.id.time > t { t = m.id.time }
+        if m.start.time > t { t = m.start.time }
+        if m.end.time > t { t = m.end.time }
+        if m.stamp.time > t { t = m.stamp.time }
+    }
+    for id in rt.removed {
+        if id.time > t { t = id.time }
+    }
+    t
+}
+
+/// Round-trip one rich text and check the clock it decodes with.
+priv fn rtext_codec_roundtrip(rt: fibrine.richtext.RichText, mut broken: Vec<verify.FailureId>) {
+    match rtext_codec_encode(rt) {
+        Option.None => broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("encode"))),
+        Option.Some { value: bytes } => match rtext_codec_decode(bytes, 1u32) {
+            Option.None => broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("decode"))),
+            Option.Some { value: back } => {
+                if !fibrine.richtext.RichText.same(back, rt) {
+                    broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("roundtrip")))
+                }
+                if back.clock.time < rtext_max_time(rt) {
+                    broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("clock")))
+                }
+                match rtext_codec_encode(back) {
+                    Option.None => broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("re-encode"))),
+                    Option.Some { value: again } => {
+                        if again != bytes {
+                            broken.push(verify.FailureId.invariant("fibr-rtext", verify.FailureKind.Custom("canonical")))
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+pub fn rtext_codec_check(s: RichTextState, mut broken: Vec<verify.FailureId>) {
+    rtext_codec_roundtrip(s.a, mut broken)
+    rtext_codec_roundtrip(s.b, mut broken)
+    rtext_codec_roundtrip(fibrine.richtext.RichText.merge(s.a, s.b), mut broken)
+}
+
+@derive(Copy)
+pub struct RichTextCodecModel {}
+
+impl verify.Named<RichTextAct> for RichTextCodecModel {
+    fn action_name(_m: Self, a: RichTextAct) -> str {
+        verify.Named.action_name(RichTextModel {}, a)
+    }
+}
+
+impl verify.Model<RichTextState, RichTextAct> for RichTextCodecModel {
+    fn init(_m: Self, mut out: Vec<RichTextState>) {
+        out.push(RichTextState {
+            a: fibrine.richtext.RichText.new_agent(1u32),
+            b: fibrine.richtext.RichText.new_agent(2u32),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: RichTextState, mut out: Vec<RichTextAct>) {
+        for node: u8 in 0..3u8 {
+            out.push(RichTextAct.InsertA { node: node })
+            out.push(RichTextAct.InsertB { node: node })
+            out.push(RichTextAct.DeleteA { node: node })
+            out.push(RichTextAct.DeleteB { node: node })
+        }
+        out.push(RichTextAct.MarkA)
+        out.push(RichTextAct.MarkB)
+        out.push(RichTextAct.UnmarkA)
+        out.push(RichTextAct.UnmarkB)
+        out.push(RichTextAct.MergeAB)
+        out.push(RichTextAct.MergeBA)
+    }
+    fn step(_m: Self, s: RichTextState, a: RichTextAct) -> Option<RichTextState> { rtext_step(s, a) }
+    fn check(_m: Self, s: RichTextState, mut broken: Vec<verify.FailureId>) { rtext_codec_check(s, mut broken) }
+}

@@ -1,0 +1,10 @@
+namespace fibrine.verify
+
+// Exhaustive over the rich-text universe: every reachable replica state and merge order must
+// encode, decode back to the same replicated state, re-encode canonically and decode with a
+// clock at least as high as every id in the state.
+test "codec proof: FIBR rich-text round-trip over the RichText universe" {
+    let sp = verify.spec<RichTextCodecModel, RichTextState, RichTextAct>(RichTextCodecModel {})
+    let space = sp.explore(.{ name: "fibr-rtext" })
+    assert space.states_len() > 100u64
+}
