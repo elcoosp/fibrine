@@ -7,7 +7,7 @@ The guarded floors/ceilings are in `bench/slo.toml`.
 ## Environment
 
 - Host: `mac-mini-2`, macOS arm64.
-- Toolchain: Blood 0.0.23 for the ledger rows below (the workspace pin is now 0.0.29).
+- Toolchain: Blood 0.0.23 for the ledger rows below (the workspace pin is now 0.0.30).
 - Modes: `release` (`blood run --release fibrine.obs.main`), `debug-vm`
   (`blood run fibrine.obs.main`), and `test-native` (`blood test`, native engine).
 - Workloads: `fibrine.obs` merge bench, `fibrine.text` perf tests, `fibrine.verify` proofs.
@@ -150,7 +150,7 @@ a measured value above a ceiling (or below a floor) is a gate failure.
 
 ## CI coverage
 
-`.github/workflows/ci.yml` runs four jobs on Blood 0.0.29:
+`.github/workflows/ci.yml` runs four jobs on Blood 0.0.30:
 
 - `check` on `ubuntu-latest`: `blood pkg fetch`, `blood check`, `blood lint`, `blood test`.
   (macOS arm64 is verified locally on `mac-mini-2`; the GitHub-hosted macOS runner was

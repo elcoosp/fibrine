@@ -20,6 +20,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   surface a `StoreError`, a missing key loads as `.None`. Hostile-input tests cover the `FIBR`
   decoder (random buffers, frame-shaped garbage, every truncation, bit flips).
 
+- Toolchain pin raised to Blood 0.0.30: `blood rewrite --to 0.0.30 --from 0.0.29 --apply` changed only
+  `workspace.blood`, `blood pkg update` re-locked the seven `pkg` entries to `c28f09053cb2`, and the
+  version pins, badge and CI installer URLs were bumped by hand. No source change; `blood check`
+  ok, `blood lint` 0 findings, 305 tests pass on 0.0.30.
+
 - Rich text as a document value: `RichTextValue` is the bookkeeping-free state of a rich text (the
   sequence, the live marks and the tombstones). `RichText.value(rt)` takes it, `RichTextValue.replica(v,
   agent)` re-binds it to a replica with the Lamport clock at the highest id time in the state and

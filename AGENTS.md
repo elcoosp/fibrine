@@ -14,7 +14,7 @@ blood test -k 'convergence proof' fibrine.verify  # the proofs alone
 blood store sync                                # after bulk edits, if needed
 ```
 
-Toolchain is pinned to Blood **0.0.29** in `workspace.blood`.
+Toolchain is pinned to Blood **0.0.30** in `workspace.blood`.
 
 ## Non-negotiable rules
 

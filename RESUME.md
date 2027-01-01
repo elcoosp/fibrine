@@ -1,7 +1,7 @@
 # RESUME — fibrine
 
 Head: `main` (latest wave X/Y docs sweep, 2027-01-01); tag
-`v0.1.0` = `1f09406` (GitHub release created 2026-12-28). Toolchain Blood 0.0.29
+`v0.1.0` = `1f09406` (GitHub release created 2026-12-28). Toolchain Blood 0.0.30
 (`workspace.blood`). Gates last run green at this tree: `blood check`, `blood lint` (0 findings),
 `blood test` **305 test declarations**, all green (core 13, text 48, doc 7, sync 43, undo 17,
 store 67, persist 23, richtext 9, clot 6, verify 60, fuzz 7, obs 2, wasm 1, collab-doc 4),
@@ -10,6 +10,7 @@ store 67, persist 23, richtext 9, clot 6, verify 60, fuzz 7, obs 2, wasm 1, coll
 ## Where things stand (2027-01-01)
 
 - **v0.1.0 tagged and released** — https://github.com/elcoosp/fibrine/releases/tag/v0.1.0
+- **Toolchain 0.0.30**: `blood rewrite --to 0.0.30 --from 0.0.29 --apply` changed only `workspace.blood`; `blood pkg update` re-locked the seven `pkg` entries to `c28f09053cb2`; the version pins, badge and CI installer URLs were bumped by hand. No source change and no new lint finding. \`blood check\` ok, \`blood lint\` 0 findings, \`blood test\` **305 passed** on 0.0.30.
 - **Toolchain 0.0.29**: `blood rewrite --to 0.0.29` changed no sources, `blood pkg update`
   re-locked the seven `pkg` entries to `e81cbcb1b714`. The 0.0.29 lint rules (`too_many_params`,
   `bool_param_flag`) flag nothing in fibrine.
