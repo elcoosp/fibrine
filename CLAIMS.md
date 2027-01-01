@@ -46,6 +46,7 @@ Every claim below names where it is checked. A claim without a check is not made
 | Adversarial: malformed store inputs, reversed/duplicate/dropped delivery, delete-before-insert, out-of-range positions | seeded fuzz + regression tests | tested |
 | OR-Set merge throughput (release, n = 200): 492 307 ops/s; debug VM: 13 050 ops/s (2026-12-26 rows L13/L14; the 2026-12-25 baseline was 31 823 / 1 915) | `bench/ledger.jsonl`, `blood run --release fibrine.obs.main` | measured |
 | Fugue at 1000 chars: append 41.7 ms (147× faster), prepend 39.3 ms (12.2×), 1020 seeded random edits 75.8 ms (6.7×); SLO ceilings 500 ms / 2 s / 500 ms | `bench/ledger.jsonl` rows L6/L17/L24, `bench/slo.toml`, `fibrine.text` perf tests | measured |
+| A broken rich-text codec (a decoder that drops a mark) is caught by `verify.breaks` | `fibrine.verify`: `mutation gate: rich-text decoder that drops a mark is Caught by verify.breaks` | tested |
 | A broken document codec (a decoder that drops an entry) is caught by `verify.breaks` | `fibrine.verify`: `mutation gate: document decoder that drops an entry is Caught by verify.breaks` | tested |
 | A broken (non-commutative) merge model is caught (`Proof.Violated`) | `fibrine.verify` mutation gate test | tested |
 

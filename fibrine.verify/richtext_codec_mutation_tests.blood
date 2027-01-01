@@ -1,0 +1,99 @@
+/// fibrine.verify — mutation gate for the `FIBR` rich-text codec proof.
+///
+/// The rich-text codec proof only means something if it fails on a broken codec: this model uses
+/// the same `RichText` universe with a decoder that forgets the last live mark, and the gate
+/// requires `verify.breaks` to catch it.
+namespace fibrine.verify
+
+/// Broken decoder: forgets the last live mark of every decoded rich text.
+priv fn rtext_broken_decode(bytes: [u8], agent: u32) -> Option<fibrine.richtext.RichText> {
+    match rtext_codec_decode(bytes, agent) {
+        Option.None => Option.None,
+        Option.Some { value: rt } => {
+            if rt.marks.len() == 0u64 { return Option.Some { value: rt } }
+            let kept: Vec<fibrine.richtext.MarkOp> = []
+            let i: u64 = 0u64
+            while i < rt.marks.len() - 1u64 {
+                kept.push(rt.marks[i].clone())
+                i = i + 1u64
+            }
+            Option.Some { value: fibrine.richtext.RichText {
+                agent: rt.agent,
+                clock: rt.clock,
+                seq: rt.seq,
+                rga: rt.rga.clone(),
+                marks: kept,
+                removed: rt.removed.clone(),
+            } }
+        },
+    }
+}
+
+/// Round-trip one rich text through the mutant, tagging an encoder or decoder refusal apart from
+/// a real round-trip failure so the gate cannot pass on a broken encoder.
+priv fn rtext_broken_one(m: fibrine.richtext.RichText, mut broken: Vec<verify.FailureId>) {
+    match rtext_codec_encode(m) {
+        Option.None => broken.push(verify.FailureId.invariant("fibr-rtext-broken", verify.FailureKind.Custom("encode"))),
+        Option.Some { value: bytes } => match rtext_broken_decode(bytes, 1u32) {
+            Option.None => broken.push(verify.FailureId.invariant("fibr-rtext-broken", verify.FailureKind.Custom("decode"))),
+            Option.Some { value: back } => {
+                if !fibrine.richtext.RichText.same(back, m) {
+                    broken.push(verify.FailureId.invariant("fibr-rtext-broken", verify.FailureKind.Custom("roundtrip")))
+                }
+            },
+        },
+    }
+}
+
+pub fn rtext_codec_broken_check(s: RichTextState, mut broken: Vec<verify.FailureId>) {
+    rtext_broken_one(s.a, mut broken)
+    rtext_broken_one(s.b, mut broken)
+    rtext_broken_one(fibrine.richtext.RichText.merge(s.a, s.b), mut broken)
+}
+
+@derive(Copy)
+pub struct RichTextCodecBrokenModel {}
+
+impl verify.Named<RichTextAct> for RichTextCodecBrokenModel {
+    fn action_name(_m: Self, a: RichTextAct) -> str {
+        verify.Named.action_name(RichTextModel {}, a)
+    }
+}
+
+impl verify.Model<RichTextState, RichTextAct> for RichTextCodecBrokenModel {
+    fn init(_m: Self, mut out: Vec<RichTextState>) {
+        out.push(RichTextState {
+            a: fibrine.richtext.RichText.new_agent(1u32),
+            b: fibrine.richtext.RichText.new_agent(2u32),
+            a_got_b: true,
+            b_got_a: true,
+        })
+    }
+    fn actions(_m: Self, _s: RichTextState, mut out: Vec<RichTextAct>) {
+        for node: u8 in 0..3u8 {
+            out.push(RichTextAct.InsertA { node: node })
+            out.push(RichTextAct.InsertB { node: node })
+            out.push(RichTextAct.DeleteA { node: node })
+            out.push(RichTextAct.DeleteB { node: node })
+        }
+        out.push(RichTextAct.MarkA)
+        out.push(RichTextAct.MarkB)
+        out.push(RichTextAct.UnmarkA)
+        out.push(RichTextAct.UnmarkB)
+        out.push(RichTextAct.MergeAB)
+        out.push(RichTextAct.MergeBA)
+    }
+    fn step(_m: Self, s: RichTextState, a: RichTextAct) -> Option<RichTextState> { rtext_step(s, a) }
+    fn check(_m: Self, s: RichTextState, mut broken: Vec<verify.FailureId>) { rtext_codec_broken_check(s, mut broken) }
+}
+
+test "mutation gate: rich-text decoder that drops a mark is Caught by verify.breaks" {
+    let sp = verify.spec<RichTextCodecBrokenModel, RichTextState, RichTextAct>(RichTextCodecBrokenModel {})
+    let proof = sp.try_explore(.{ name: "fibr-rtext-drop-mark" }).verdict
+    let verdict = verify.breaks(
+        "fibr-rtext-drop-mark",
+        proof,
+        .{ op: .Some("fibr-rtext-broken"), kind: .Some(verify.FailureKind.Custom("roundtrip")) },
+    )
+    verify.BreakVerdict.assert_caught(verdict)
+}
