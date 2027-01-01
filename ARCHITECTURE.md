@@ -57,7 +57,7 @@ fibrine.obs       deterministic merge workload + throughput bench
 ```
 
 Dependency direction is strictly downward: `core` depends on nothing, `text` on `core`, `doc` on
-`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`+`text`+`doc`,
+`core`+`text`, `sync` on `core`+`merkle`, `undo` on `core`+`text`, `store` on `core`+`sync`+`text`+`doc`+`richtext`,
 `verify` on `core`+`text`+`verify`.
 
 ### 2.1 Canonical shapes
@@ -154,6 +154,11 @@ container in `pkg/kv`; `fibrine.verify/snapshot_roundtrip_tests.blood` proves a 
 nothing — round-trip equality, canonical bytes, state-vector coverage and
 `merge(snapshot(a), snapshot(b)) == merge(a, b)` — with two mutation gates that a broken decoder is
 caught.
+
+`FIBR` (`fibrine.store/richtext.blood`) is a `RichText` as one frame: a `FIBS` sequence snapshot,
+the live marks (kind, anchors, LWW stamp) sorted by id and the tombstoned mark ids. Decoding
+rebuilds a replica for a given agent and advances its Lamport clock and sequence counter past every
+id in the state, so the next local operation sorts after everything it holds.
 
 `FIBM` (`fibrine.store/docmap.blood`) is the whole collaborative document as one frame: a
 `fibrine.doc.DocMap` with its keys sorted, each entry's LWW stamp, `FIBS` snapshots for text

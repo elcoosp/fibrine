@@ -1,0 +1,264 @@
+/// fibrine.store — the rich-text state (`fibrine.richtext.RichText`) as canonical bytes.
+///
+/// `encode_richtext` writes one `FIBR` frame: the `FIBS` RGA snapshot of the sequence, the live
+/// marks sorted by id and the tombstoned mark ids sorted. `decode_richtext(bytes, agent)` reads it
+/// back into a replica for `agent`, with its Lamport clock and sequence counter advanced past every
+/// id in the state so the next local operation cannot mint an id that collides or sorts before one
+/// it already holds.
+///
+/// ```
+/// "FIBR" | version u8 (1)
+/// rga  : uleb len + `FIBS` RGA snapshot
+/// marks: uleb count + [ id (agent uleb, time uleb, seq uleb) | kind u8 (0 bold, 1 italic,
+///        2 link, 3 comment) | payload (uleb len + utf8, only for link and comment) |
+///        start id | end id | stamp (time uleb, agent uleb) ] in ascending id order
+/// removed: uleb count + [ id ] ascending
+/// ```
+///
+/// Only the byte-canonical form is accepted: ascending ids with no duplicate, no live mark also
+/// tombstoned, minimal varints, no trailing bytes, and `encode(decode(b)) == b`. The node order
+/// inside the `FIBS` snapshot is that decoder's business, not this frame's.
+namespace fibrine.store
+
+/// Append one unsigned LEB128 varint in its shortest form.
+@overflow(wrap)
+priv fn rt_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// Read one canonical unsigned LEB128 varint at `at`, returning `(value, next_offset)`.
+priv fn rt_take_uleb(b: [u8], at: u64) -> (u64, u64) fails { StoreError } {
+    let v: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = at
+    while i < b.len() {
+        let byte: u8 = b[i]
+        let low: u64 = (byte & 0x7fu8).to_u64()
+        if shift == 63u64 && low > 1u64 { fail StoreError.Corrupt }
+        v = v | (low << shift)
+        i = i + 1u64
+        if (byte & 0x80u8) == 0u8 {
+            if byte == 0u8 && i - at > 1u64 { fail StoreError.Corrupt }
+            return (v, i)
+        }
+        shift = shift + 7u64
+        if shift > 63u64 { fail StoreError.Corrupt }
+    }
+    fail StoreError.Truncated
+}
+
+/// Append a length-prefixed UTF-8 string.
+priv fn rt_put_str(mut out: Vec<u8>, s: str) {
+    let b: Vec<u8> = std.bytes.of_str(s)
+    rt_put_uleb(mut out, b.len())
+    for x in b { out.push(x) }
+}
+
+/// Read `len` bytes at `at` as a UTF-8 string, returning `(text, next_offset)`.
+priv fn rt_take_str(b: [u8], at: u64, len: u64) -> (str, u64) fails { StoreError } {
+    if at > b.len() || len > b.len() - at { fail StoreError.Truncated }
+    let chunk: [u8] = b[at..at + len]
+    let s: str = try {
+        std.text.from_utf8_slice(chunk)?
+    } catch {
+        std.Malformed { .. } => fail StoreError.Corrupt,
+    }
+    (s, at + len)
+}
+
+/// Append an operation id as three varints.
+priv fn rt_put_id(mut out: Vec<u8>, id: fibrine.core.OpId) {
+    rt_put_uleb(mut out, id.agent.to_u64())
+    rt_put_uleb(mut out, id.time)
+    rt_put_uleb(mut out, id.seq)
+}
+
+/// Read an operation id, returning `(id, next_offset)`.
+priv fn rt_take_id(b: [u8], at: u64) -> (fibrine.core.OpId, u64) fails { StoreError } {
+    let (agent, a1) = rt_take_uleb(b, at)?
+    if agent > 4294967295u64 { fail StoreError.Corrupt }
+    let (time, a2) = rt_take_uleb(b, a1)?
+    let (seq, a3) = rt_take_uleb(b, a2)?
+    (fibrine.core.OpId { agent: agent.to_u32(), time: time, seq: seq }, a3)
+}
+
+/// Encode the live marks of a rich text.
+priv fn rt_put_mark(mut out: Vec<u8>, m: fibrine.richtext.MarkOp) {
+    rt_put_id(mut out, m.id)
+    match m.mark {
+        fibrine.richtext.Mark.Bold => { out.push(0u8) },
+        fibrine.richtext.Mark.Italic => { out.push(1u8) },
+        fibrine.richtext.Mark.Link { href } => {
+            out.push(2u8)
+            rt_put_str(mut out, href)
+        },
+        fibrine.richtext.Mark.Comment { id } => {
+            out.push(3u8)
+            rt_put_str(mut out, id)
+        },
+    }
+    rt_put_id(mut out, m.start)
+    rt_put_id(mut out, m.end)
+    rt_put_uleb(mut out, m.stamp.time)
+    rt_put_uleb(mut out, m.stamp.agent.to_u64())
+}
+
+/// Read one mark, returning `(mark, next_offset)`.
+priv fn rt_take_mark(b: [u8], at0: u64) -> (fibrine.richtext.MarkOp, u64) fails { StoreError } {
+    let (id, at1) = rt_take_id(b, at0)?
+    if at1 >= b.len() { fail StoreError.Truncated }
+    let kind: u8 = b[at1]
+    let at: u64 = at1 + 1u64
+    let mark: fibrine.richtext.Mark = fibrine.richtext.Mark.Bold
+    if kind == 0u8 {
+        mark = fibrine.richtext.Mark.Bold
+    } else if kind == 1u8 {
+        mark = fibrine.richtext.Mark.Italic
+    } else if kind == 2u8 || kind == 3u8 {
+        let (slen, a3) = rt_take_uleb(b, at)?
+        let (s, a4) = rt_take_str(b, a3, slen)?
+        at = a4
+        if kind == 2u8 {
+            mark = fibrine.richtext.Mark.Link { href: s }
+        } else {
+            mark = fibrine.richtext.Mark.Comment { id: s }
+        }
+    } else {
+        fail StoreError.Corrupt
+    }
+    let (start, a5) = rt_take_id(b, at)?
+    let (end, a6) = rt_take_id(b, a5)?
+    let (time, a7) = rt_take_uleb(b, a6)?
+    let (agent, a8) = rt_take_uleb(b, a7)?
+    if agent > 4294967295u64 { fail StoreError.Corrupt }
+    (fibrine.richtext.MarkOp {
+        id: id,
+        mark: mark,
+        start: start,
+        end: end,
+        stamp: fibrine.core.Stamp { time: time, agent: agent.to_u32() },
+    }, a8)
+}
+
+/// Encode a rich text: its `FIBS` sequence snapshot, its live marks and its tombstones.
+pub fn encode_richtext(rt: fibrine.richtext.RichText) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(0x46u8)
+    out.push(0x49u8)
+    out.push(0x42u8)
+    out.push(0x52u8)
+    out.push(1u8)
+    let snap: Vec<u8> = encode_rga_snapshot(rt.rga)
+    rt_put_uleb(mut out, snap.len())
+    for x in snap { out.push(x) }
+    rt_put_uleb(mut out, rt.marks.len())
+    for m in rt.marks { rt_put_mark(mut out, m) }
+    rt_put_uleb(mut out, rt.removed.len())
+    for id in rt.removed { rt_put_id(mut out, id) }
+    out
+}
+
+/// Advance the clock and sequence counters past every id and stamp in the state: characters,
+/// their origins, the RGA tombstones, every mark id and anchor with its stamp, and the tombstoned
+/// mark ids.
+priv fn rt_clock(mut rt: fibrine.richtext.RichText) {
+    let time: u64 = rt.clock.time
+    let seq: u64 = rt.seq
+    for c in rt.rga.chars {
+        if c.id.time > time { time = c.id.time }
+        if c.id.agent == rt.agent && c.id.seq > seq { seq = c.id.seq }
+        match c.origin {
+            Option.Some(o) => {
+                if o.time > time { time = o.time }
+                if o.agent == rt.agent && o.seq > seq { seq = o.seq }
+            },
+            Option.None => (),
+        }
+    }
+    for t in rt.rga.tombstones {
+        if t.time > time { time = t.time }
+        if t.agent == rt.agent && t.seq > seq { seq = t.seq }
+    }
+    for m in rt.marks {
+        if m.id.time > time { time = m.id.time }
+        if m.id.agent == rt.agent && m.id.seq > seq { seq = m.id.seq }
+        if m.start.time > time { time = m.start.time }
+        if m.end.time > time { time = m.end.time }
+        if m.stamp.time > time { time = m.stamp.time }
+    }
+    for id in rt.removed {
+        if id.time > time { time = id.time }
+        if id.agent == rt.agent && id.seq > seq { seq = id.seq }
+    }
+    rt.clock = fibrine.core.Lamport { time: time }
+    rt.seq = seq
+}
+
+/// Decode a `FIBR` rich-text state into a replica for `agent`, with the clock and sequence counter
+/// advanced past every id it holds.
+pub fn decode_richtext(bytes: [u8], agent: u32) -> fibrine.richtext.RichText fails { StoreError } {
+    if bytes.len() < 5u64 { fail StoreError.Truncated }
+    if bytes[0] != 0x46u8 || bytes[1] != 0x49u8 || bytes[2] != 0x42u8 || bytes[3] != 0x52u8 {
+        fail StoreError.BadMagic
+    }
+    if bytes[4] != 1u8 { fail StoreError.BadVersion(bytes[4]) }
+    let (rlen, at1) = rt_take_uleb(bytes, 5u64)?
+    if rlen > bytes.len() - at1 { fail StoreError.Truncated }
+    let snap: [u8] = bytes[at1..at1 + rlen]
+    let rga: fibrine.text.Rga = decode_rga_snapshot(snap)?
+    let (mcount, at2) = rt_take_uleb(bytes, at1 + rlen)?
+    if mcount > bytes.len() { fail StoreError.Corrupt }
+    let marks: Vec<fibrine.richtext.MarkOp> = []
+    let at: u64 = at2
+    let i: u64 = 0u64
+    while i < mcount {
+        let (m, a) = rt_take_mark(bytes, at)?
+        if marks.len() > 0u64 && marks[marks.len() - 1u64].id.cmp(m.id) != std.Ordering.Less {
+            fail StoreError.Corrupt
+        }
+        marks.push(m)
+        at = a
+        i = i + 1u64
+    }
+    let (rcount, at3) = rt_take_uleb(bytes, at)?
+    if rcount > bytes.len() { fail StoreError.Corrupt }
+    let removed: Vec<fibrine.core.OpId> = []
+    at = at3
+    let j: u64 = 0u64
+    while j < rcount {
+        let (id, a) = rt_take_id(bytes, at)?
+        if removed.len() > 0u64 && removed[removed.len() - 1u64].cmp(id) != std.Ordering.Less {
+            fail StoreError.Corrupt
+        }
+        removed.push(id)
+        at = a
+        j = j + 1u64
+    }
+    if at != bytes.len() { fail StoreError.TrailingBytes }
+    // Both lists are sorted and strictly ascending: one merge pass finds a tombstoned live mark.
+    let mi: u64 = 0u64
+    let ri: u64 = 0u64
+    while mi < marks.len() && ri < removed.len() {
+        match marks[mi].id.cmp(removed[ri]) {
+            std.Ordering.Equal => { fail StoreError.Corrupt },
+            std.Ordering.Less => { mi = mi + 1u64 },
+            std.Ordering.Greater => { ri = ri + 1u64 },
+        }
+    }
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText {
+        agent: agent,
+        clock: fibrine.core.Lamport.new(),
+        seq: 0u64,
+        rga: rga,
+        marks: marks.clone(),
+        removed: removed.clone(),
+    }
+    rt_clock(mut rt)
+    if encode_richtext(rt) != bytes { fail StoreError.Corrupt }
+    rt
+}

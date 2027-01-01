@@ -15,6 +15,13 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   document in `pkg/kv` as its canonical `FIBM` frame; corrupt stored bytes surface a
   `StoreError`, a missing key loads as `.None`.
 
+- Rich-text state codec: `fibrine.store.encode_richtext` / `decode_richtext(bytes, agent)` write
+  and read a `fibrine.richtext.RichText` as one canonical `FIBR` frame — a `FIBS` sequence snapshot,
+  the live marks sorted by id (Bold, Italic, Link href, Comment id with their anchors and stamps)
+  and the tombstoned mark ids. The decoder advances the replica's Lamport clock and sequence
+  counter past every id it holds (characters, origins, RGA tombstones, mark ids, anchors, stamps
+  and tombstoned ids), so the next local operation sorts after everything the state holds.
+
 - Collaborative document codec: `fibrine.store.encode_docmap` / `decode_docmap` write and read a
   `DocMap` as one canonical `FIBM` frame — sorted keys, minimal varints, `FIBS` snapshots for text
   values, nested `FIBM` frames for nested maps, nesting capped at 32 levels. LWW stamps travel with

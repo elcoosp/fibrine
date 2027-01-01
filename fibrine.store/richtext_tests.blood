@@ -1,0 +1,195 @@
+namespace fibrine.store
+
+/// Decode status tag for a `FIBR` rich-text frame.
+priv fn rtz_status(bytes: [u8]) -> str {
+    try {
+        let _rt: fibrine.richtext.RichText = decode_richtext(bytes, 9u32)?
+        "ok"
+    } catch {
+        StoreError.BadMagic => "bad-magic",
+        StoreError.BadVersion(_) => "bad-version",
+        StoreError.Truncated => "truncated",
+        StoreError.TrailingBytes => "trailing",
+        StoreError.Corrupt => "corrupt",
+    }
+}
+
+/// Append one unsigned LEB128 varint.
+@overflow(wrap)
+priv fn rtz_put_uleb(mut out: Vec<u8>, v0: u64) {
+    let v: u64 = v0
+    while v >= 0x80u64 {
+        out.push((v & 0x7fu64).to_u8() | 0x80u8)
+        v = v >> 7u64
+    }
+    out.push(v.to_u8())
+}
+
+/// A rich text with text, three mark kinds and one tombstoned mark.
+priv fn rtz_doc() -> fibrine.richtext.RichText {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "hello world")
+    let a: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 5u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    let _b: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 2u64, 7u64, fibrine.richtext.Mark.Italic, fibrine.core.Stamp.new(2u64, 1u32))
+    let _c: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 11u64, fibrine.richtext.Mark.Link { href: "https://example.org" }, fibrine.core.Stamp.new(3u64, 1u32))
+    let _d: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 3u64, 4u64, fibrine.richtext.Mark.Comment { id: "c-1" }, fibrine.core.Stamp.new(4u64, 1u32))
+    match a {
+        Option.Some { value } => {
+            let _gone: bool = fibrine.richtext.RichText.unmark(mut rt, value.id)
+        },
+        Option.None => { assert false },
+    }
+    rt
+}
+
+test "richtext: text, marks and tombstones round-trip canonically" {
+    let rt: fibrine.richtext.RichText = rtz_doc()
+    assert rt.marks.len() == 3u64
+    assert rt.removed.len() == 1u64
+    let bytes: Vec<u8> = encode_richtext(rt)
+    let back: fibrine.richtext.RichText = decode_richtext(bytes, 9u32)?
+    assert fibrine.richtext.RichText.same(rt, back)
+    assert fibrine.richtext.RichText.text(back) == "hello world"
+    assert back.marks.len() == rt.marks.len()
+    assert back.removed == rt.removed
+    assert encode_richtext(back) == bytes
+    // The decoder's clock and counter are past every id it holds.
+    let ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut back, 0u64, "!")
+    match ops[0u64] {
+        fibrine.text.TextOp.Insert { id, .. } => {
+            assert id.time > 15u64
+            assert id.agent == 9u32
+            assert id.seq == 1u64
+        },
+        fibrine.text.TextOp.Delete { .. } => { assert false },
+    }
+    let empty: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(2u32)
+    let empty_bytes: Vec<u8> = encode_richtext(empty)
+    assert fibrine.richtext.RichText.same(decode_richtext(empty_bytes, 2u32)?, empty)
+    assert encode_richtext(decode_richtext(empty_bytes, 2u32)?) == empty_bytes
+}
+
+test "richtext: malformed frames are rejected with a typed error" {
+    let bytes: Vec<u8> = encode_richtext(rtz_doc())
+    for cut in 0..bytes.len() {
+        assert rtz_status(bytes.slice(0u64, cut)) != "ok"
+    }
+    let extra: Vec<u8> = bytes.clone()
+    extra.push(0u8)
+    assert rtz_status(extra) == "trailing"
+    let bad_magic: Vec<u8> = bytes.clone()
+    bad_magic[0] = 0x58u8
+    assert rtz_status(bad_magic) == "bad-magic"
+    let bad_ver: Vec<u8> = bytes.clone()
+    bad_ver[4] = 7u8
+    assert rtz_status(bad_ver) == "bad-version"
+    assert rtz_status([0x46u8, 0x49u8, 0x42u8]) == "truncated"
+    // A header whose RGA snapshot length runs past the buffer.
+    assert rtz_status([0x46u8, 0x49u8, 0x42u8, 0x52u8, 1u8, 0x7fu8]) == "truncated"
+    // A duplicate mark id is not canonical.
+    let dup: Vec<u8> = []
+    dup.push(0x46u8)
+    dup.push(0x49u8)
+    dup.push(0x42u8)
+    dup.push(0x52u8)
+    dup.push(1u8)
+    let snap: Vec<u8> = encode_rga_snapshot(fibrine.text.Rga.new())
+    dup.push(snap.len().to_u8())
+    for x in snap { dup.push(x) }
+    dup.push(2u8)
+    for _k in 0..2u64 {
+        dup.push(1u8)
+        dup.push(1u8)
+        dup.push(1u8)
+        dup.push(0u8)
+        dup.push(1u8)
+        dup.push(0u8)
+        dup.push(0u8)
+        dup.push(1u8)
+        dup.push(0u8)
+        dup.push(0u8)
+        dup.push(1u8)
+        dup.push(1u8)
+    }
+    dup.push(0u8)
+    let dup_status: str = rtz_status(dup)
+    assert dup_status != "ok"
+}
+
+test "richtext: the decoded clock passes every id the state holds, tombstones included" {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "abc")
+    let ghost: fibrine.core.OpId = fibrine.core.OpId.new(7u32, 50u64, 3u64)
+    let del: fibrine.text.TextOp = fibrine.text.TextOp.Delete {
+        id: fibrine.core.OpId.new(1u32, 40u64, 40u64),
+        target: ghost,
+    }
+    fibrine.richtext.RichText.apply_op(mut rt, del)
+    assert rt.rga.tombstones.len() == 1u64
+    let bytes: Vec<u8> = encode_richtext(rt)
+    let back: fibrine.richtext.RichText = decode_richtext(bytes, 9u32)?
+    assert fibrine.richtext.RichText.same(rt, back)
+    assert back.clock.time >= 50u64
+    let ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut back, 0u64, "Z")
+    match ops[0u64] {
+        fibrine.text.TextOp.Insert { id, .. } => { assert id.time > 50u64 },
+        fibrine.text.TextOp.Delete { .. } => { assert false },
+    }
+    // A same-agent decode cannot re-mint the tombstoned id either.
+    let same_agent: fibrine.richtext.RichText = decode_richtext(bytes, 1u32)?
+    assert same_agent.clock.time > 40u64
+    let again: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut same_agent, 0u64, "Z")
+    match again[0u64] {
+        fibrine.text.TextOp.Insert { id, .. } => {
+            assert id.time > 40u64
+            assert id.seq == 4u64
+        },
+        fibrine.text.TextOp.Delete { .. } => { assert false },
+    }
+}
+
+test "richtext: descending mark ids are rejected" {
+    let snap: Vec<u8> = encode_rga_snapshot(fibrine.text.Rga.new())
+    let frame: Vec<u8> = []
+    frame.push(0x46u8)
+    frame.push(0x49u8)
+    frame.push(0x42u8)
+    frame.push(0x52u8)
+    frame.push(1u8)
+    rtz_put_uleb(mut frame, snap.len())
+    for x in snap { frame.push(x) }
+    frame.push(2u8)
+    // two Bold marks, id (1, 9, 9) then id (1, 4, 4): descending
+    for k in 0..2u64 {
+        let t: u64 = if k == 0u64 { 9u64 } else { 4u64 }
+        frame.push(1u8)
+        rtz_put_uleb(mut frame, t)
+        rtz_put_uleb(mut frame, t)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(0u8)
+        frame.push(1u8)
+        frame.push(1u8)
+    }
+    frame.push(0u8)
+    assert rtz_status(frame) == "corrupt"
+}
+
+test "richtext: a tombstoned mark that is also live is rejected" {
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "ab")
+    let m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 2u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(1u64, 1u32))
+    match m {
+        Option.Some { value } => {
+            rt.removed.push(value.id)
+        },
+        Option.None => { assert false },
+    }
+    assert rt.marks.len() == 1u64
+    assert rt.removed.len() == 1u64
+    assert rtz_status(encode_richtext(rt)) == "corrupt"
+}
