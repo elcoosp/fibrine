@@ -29,6 +29,10 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   `encode_richtext` refuses a non-canonical state (descending or duplicate ids, a mark both live
   and tombstoned) with `StoreError.Corrupt` instead of writing bytes the decoder would reject.
 
+- The size report (`blood run fibrine.obs.sizes.main`) now prints `docmap=` and `richtext=`: a
+  `DocMap` holding a title, a 1000-character `body` text and a nested `meta` map is 6 722 B, and a
+  `RichText` with the same text and 20 live bold marks is 7 016 B.
+
 - Codec proof for rich text: `fibrine.verify/richtext_codec_models.blood` explores the reachable
   `RichText` state space and requires every replica and merge to encode, decode back to the same
   replicated state, re-encode the same bytes, and decode with a Lamport clock at least as high as

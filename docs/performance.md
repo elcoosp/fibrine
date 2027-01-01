@@ -200,7 +200,10 @@ random positions into one replica (seed 20261228, mulberry32), produced by `fibr
 | op log before the v2 codecs (flat v1, full-id payloads) | 69 789 B | 90 509 B |
 
 Sequential single-character appends are smaller still (RGA log 9 008 B, snapshot 4 142 B; Fugue log
-10 008 B, snapshot 5 142 B). A 200-operation FIBW v2 sync message is 1 919 B. For reference, the
+10 008 B, snapshot 5 142 B). A 200-operation FIBW v2 sync message is 1 919 B. The document frames
+on the same 1000-insert, same-seed workload over a mixed code-point alphabet: a `DocMap` with a
+title, the text as its `body` value and a nested `meta` map is 6 722 B as an `FIBM` frame, and a
+`RichText` with the same text plus 20 live bold marks is 7 016 B as an `FIBR` frame. For reference, the
 same 1000-edit workload costs Yjs 15 610 B, Loro 8 297 B and Automerge 4 899 B as state snapshots
 (all measured on a shared host — see [`internal/benchmarks.md`](internal/benchmarks.md)).
 

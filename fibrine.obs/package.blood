@@ -11,5 +11,7 @@ Package {
         Dep { name: "fibrine.text" }
         Dep { name: "fibrine.sync" }
         Dep { name: "fibrine.store" }
+        Dep { name: "fibrine.doc" }
+        Dep { name: "fibrine.richtext" }
     ]
 }

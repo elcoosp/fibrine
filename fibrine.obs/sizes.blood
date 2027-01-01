@@ -15,6 +15,8 @@ pub struct SizeReport {
     pub fugue_append_log: u64
     pub fugue_append_snapshot: u64
     pub sync_message_200: u64
+    pub docmap: u64
+    pub richtext: u64
 }
 
 /// Deterministic mulberry32 step: returns `(next_state, u32 output)`.
@@ -103,12 +105,58 @@ priv fn sizes_append_fugue() -> (u64, u64) {
     (fibrine.store.encode_log(log).len(), fibrine.store.encode_fugue_snapshot(r.fugue).len())
 }
 
+/// A document with a title, a 1000-character text value and a nested map, and a rich text with
+/// 1000 characters and 20 live marks.
+priv fn sizes_document() -> (fibrine.doc.DocMap, fibrine.richtext.RichText) {
+    let text: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+    let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(1u32)
+    let units: Vec<str> = ["a", "b", "c", "é", "→", "😀", "中", "z"]
+    let st: u32 = 20261228u32
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        let p: (u32, u64) = sizes_below(st, fibrine.text.TextReplica.len(text) + 1u64)
+        st = p.0
+        let _tail: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut text, p.1, units[i % 8u64].clone())
+        let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, p.1, units[i % 8u64].clone())
+        i += 1u64
+    }
+    for k in 0..20u64 {
+        let _m: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, k * 40u64, k * 40u64 + 25u64, fibrine.richtext.Mark.Bold, fibrine.core.Stamp.new(k + 1u64, 1u32))
+    }
+    let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_str(mut m, "title", "fibrine", fibrine.core.Stamp.new(1u64, 1u32))
+    fibrine.doc.DocMap.set_text(mut m, "body", text.rga, fibrine.core.Stamp.new(2u64, 1u32))
+    let meta: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    fibrine.doc.DocMap.set_int(mut meta, "views", 42i64, fibrine.core.Stamp.new(3u64, 1u32))
+    fibrine.doc.DocMap.set_map(mut m, "meta", meta, fibrine.core.Stamp.new(4u64, 1u32))
+    (m, rt)
+}
+
 /// Measure every metric in the size report.
 pub fn sizes_report() -> SizeReport {
     let (rga_log, rga_comp, rga_snap, sync200) = sizes_random_rga()
     let (rga_app_log, rga_app_snap) = sizes_append_rga()
     let (fugue_log, fugue_comp, fugue_snap) = sizes_random_fugue()
     let (fugue_app_log, fugue_app_snap) = sizes_append_fugue()
+    let (doc, rt) = sizes_document()
+    let docmap_len: u64 = try {
+        fibrine.store.encode_docmap(doc)?.len()
+    } catch {
+        fibrine.store.StoreError.BadMagic => 0u64,
+        fibrine.store.StoreError.BadVersion(_) => 0u64,
+        fibrine.store.StoreError.Truncated => 0u64,
+        fibrine.store.StoreError.TrailingBytes => 0u64,
+        fibrine.store.StoreError.Corrupt => 0u64,
+    }
+    let richtext_len: u64 = try {
+        fibrine.store.encode_richtext(rt)?.len()
+    } catch {
+        fibrine.store.StoreError.BadMagic => 0u64,
+        fibrine.store.StoreError.BadVersion(_) => 0u64,
+        fibrine.store.StoreError.Truncated => 0u64,
+        fibrine.store.StoreError.TrailingBytes => 0u64,
+        fibrine.store.StoreError.Corrupt => 0u64,
+    }
     SizeReport {
         rga_log: rga_log,
         rga_log_compressed: rga_comp,
@@ -121,12 +169,14 @@ pub fn sizes_report() -> SizeReport {
         fugue_append_log: fugue_app_log,
         fugue_append_snapshot: fugue_app_snap,
         sync_message_200: sync200,
+        docmap: docmap_len,
+        richtext: richtext_len,
     }
 }
 
 /// Format the report as one `key=value` line per metric.
 pub fn sizes_lines(r: SizeReport) -> str {
-    "rga encode_log=${r.rga_log}\nrga encode_log_compressed=${r.rga_log_compressed}\nrga encode_rga_snapshot=${r.rga_snapshot}\nrga append_encode_log=${r.rga_append_log}\nrga append_encode_rga_snapshot=${r.rga_append_snapshot}\nfugue encode_log=${r.fugue_log}\nfugue encode_log_compressed=${r.fugue_log_compressed}\nfugue encode_fugue_snapshot=${r.fugue_snapshot}\nfugue append_encode_log=${r.fugue_append_log}\nfugue append_encode_fugue_snapshot=${r.fugue_append_snapshot}\nsync_message_200=${r.sync_message_200}\n"
+    "rga encode_log=${r.rga_log}\nrga encode_log_compressed=${r.rga_log_compressed}\nrga encode_rga_snapshot=${r.rga_snapshot}\nrga append_encode_log=${r.rga_append_log}\nrga append_encode_rga_snapshot=${r.rga_append_snapshot}\nfugue encode_log=${r.fugue_log}\nfugue encode_log_compressed=${r.fugue_log_compressed}\nfugue encode_fugue_snapshot=${r.fugue_snapshot}\nfugue append_encode_log=${r.fugue_append_log}\nfugue append_encode_fugue_snapshot=${r.fugue_append_snapshot}\nsync_message_200=${r.sync_message_200}\ndocmap=${r.docmap}\nrichtext=${r.richtext}\n"
 }
 
 /// Print the reproducible size report: 1000 single-character inserts at random positions
@@ -152,8 +202,12 @@ test "sizes: metrics are deterministic and satisfy codec relationships" {
     assert r.fugue_append_log < r.fugue_log
     assert r.fugue_append_snapshot < r.fugue_snapshot
     assert r.sync_message_200 > 0u64 && r.sync_message_200 < r.rga_log
+    assert r.docmap > 0u64 && r.richtext > 0u64
+    assert r.docmap < r.rga_log
     let lines: str = sizes_lines(r)
     assert lines.contains("rga encode_log=")
     assert lines.contains("fugue encode_fugue_snapshot=")
     assert lines.contains("sync_message_200=")
+    assert lines.contains("docmap=")
+    assert lines.contains("richtext=")
 }
