@@ -202,16 +202,17 @@ typed errors.
 | `fibrine.verify` | `verify.Model` convergence proofs and mutation gates |
 | `fibrine.obs` | deterministic merge workload, throughput bench and encoding-size report |
 | `fibrine.wasm` | wasm32 cdylib plus a self-contained `demo.html` |
-| `fibrine.fuzz` | coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync |
+| `fibrine.fuzz` | coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync, document codec round-trip |
 
 ## Fuzzing
 
 Property campaigns run on [coag](https://github.com/elcoosp/coag), pinned by commit in
-`fibrine.fuzz/package.blood`. Six `coag.campaign.Target` implementations draw their whole input
+`fibrine.fuzz/package.blood`. Seven `coag.campaign.Target` implementations draw their whole input
 from the trial tape: OrSet merge laws, LWW-map merge laws, RGA and Fugue convergence under random
-delivery, the columnar and Snappy store round-trips, and Merkle range sync. `blood test
+delivery, the columnar and Snappy store round-trips, Merkle range sync, and the document codec
+round-trip. `blood test
 fibrine.fuzz` runs each at 512 executions and ratchets coverage against the committed ledgers in
-`fibrine.fuzz/ledger/`, and `blood run fibrine.fuzz.main` runs the same six targets at 2048
+`fibrine.fuzz/ledger/`, and `blood run fibrine.fuzz.main` runs the same seven targets at 2048
 executions each as a local gate; [`docs/coag.md`](docs/coag.md) covers the targets and longer runs.
 
 ## Compared to alternatives

@@ -61,4 +61,4 @@ blood test
 blood test -k 'convergence proof' fibrine.verify
 ```
 
-| coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync; each gate run ratchets coverage against the committed ledger | `fibrine.fuzz` tests + `fibrine.fuzz/ledger/*.jsonl` | tested |
+| coag property campaigns: merge laws, shuffled-delivery convergence, store round-trip, Merkle sync, document codec round-trip; each gate run ratchets coverage against the committed ledger | `fibrine.fuzz` tests + `fibrine.fuzz/ledger/*.jsonl` | tested |

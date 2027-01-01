@@ -38,6 +38,11 @@ All notable changes to fibrine. The format follows [Keep a Changelog](https://ke
   replicated state, re-encode the same bytes, and decode with a Lamport clock at least as high as
   every id time in the state (`Proof.Proved`).
 
+- Fuzz campaign for the document codec: `fibrine.fuzz/codecs.blood` adds `DocCodecRoundTrip` as the
+  seventh `coag.campaign.Target` — a random `DocMap` must encode, decode back equal and re-encode
+  byte-identically, and random byte buffers must be refused with a typed error or decode
+  canonically. Ledger ratchet baseline at `fibrine.fuzz/ledger/doc-codec.jsonl`.
+
 - Codec mutation gate for rich text: `fibrine.verify/richtext_codec_mutation_tests.blood` runs the
   rich-text model against a decoder that forgets the last live mark, and requires `verify.breaks`
   to catch it.

@@ -1,0 +1,1 @@
+{"schema_version":1,"campaign":"fibrine-doc-codec","run":"2027-01-01T02:22:24.674997Z","execs":512,"exec_per_s":49848,"edges":7,"edge_buckets":1,"milestones":0,"corpus":{"entries":6,"minimised":6,"bytes":1336},"fitness":{"mode":"fast","mean_energy":2.5346534653465347,"explore_ratio":0.7},"verdict":"Sampled","failures":[]}

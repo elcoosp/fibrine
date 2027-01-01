@@ -10,7 +10,7 @@ targets name `verify.FailureId`.
 
 ## Campaigns
 
-Six targets implement `coag.campaign.Target`, each drawing its whole input from the trial tape:
+Seven targets implement `coag.campaign.Target`, each drawing its whole input from the trial tape:
 
 | Target | Property |
 |---|---|
@@ -20,6 +20,7 @@ Six targets implement `coag.campaign.Target`, each drawing its whole input from 
 | `FugueDelivery` | the same delivery property over `FugueReplica` |
 | `StoreRoundTrip` | `encode_log` / `decode_log` round-trip a random op log; re-encoding is byte-identical; the Snappy frame codec round-trips too |
 | `MerkleSync` | two independent logs converge after `sync_round`, and stay equal after a second round |
+| `DocCodecRoundTrip` | a random `DocMap` encodes, decodes back equal and re-encodes byte-identically; random byte buffers are refused with a typed error or decode canonically |
 
 A failing execution returns `coag.campaign.Coverage.fail` with a `verify.FailureId`
 (`fibrine.<campaign>`, custom kind naming the broken law), so the witness shrinks to a `bt1_`
@@ -31,12 +32,12 @@ token that replays serially like any other coag failure.
 export PATH="$HOME/.blood/bin:$PATH"
 blood pkg fetch
 blood test fibrine.fuzz                  # gate: 512 executions per target, then the coverage ratchet
-blood run fibrine.fuzz.main              # local fuzz gate: the six targets at 2048 executions each
+blood run fibrine.fuzz.main              # local fuzz gate: the seven targets at 2048 executions each
 ```
 
 `blood run fibrine.fuzz.main` (`fibrine.fuzz/gate.blood`) is the local equivalent of the CI fuzz
 job: GitHub Actions is billing-blocked for this repository, so the gate is a program run on the
-host. It prints one summary line (`6 targets x 2048 execs, failures=N`) and exits non-zero on
+host. It prints one summary line (`7 targets x 2048 execs, failures=N`) and exits non-zero on
 any failure; raise `execs` in `gate.blood` for a release-night run.
 
 Each test runs its campaign at 512 executions, writes the ledger under `.coag/fibrine/`, and
@@ -69,6 +70,6 @@ times out on the store and sync targets.
 ## Files
 
 - `fibrine.fuzz/package.blood` — the pinned GitHub `coag.*` dependencies and their caps.
-- `fibrine.fuzz/laws.blood`, `text_delivery.blood`, `store_sync.blood` — the targets.
+- `fibrine.fuzz/laws.blood`, `text_delivery.blood`, `store_sync.blood`, `codecs.blood` — the targets.
 - `fibrine.fuzz/coag_gate_tests.blood` — the gate campaigns and the ratchet.
 - `fibrine.fuzz/ledger/*.jsonl` — committed baseline ledger, one row per campaign.

@@ -6,7 +6,7 @@ namespace fibrine.fuzz
 //     export PATH="$HOME/.blood/bin:$PATH"
 //     blood run fibrine.fuzz.gate
 //
-// It runs the same six `coag.campaign.Target` implementations as `blood test fibrine.fuzz`
+// It runs the same seven `coag.campaign.Target` implementations as `blood test fibrine.fuzz`
 // (512 executions each, ledger-ratcheted), only deeper (2048), and exits non-zero on any failure.
 
 priv fn run_target<T: coag.campaign.Target>(name: str, seed: u64, execs: u64) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, coag.campaign.Error } {
@@ -24,7 +24,7 @@ priv fn run_target<T: coag.campaign.Target>(name: str, seed: u64, execs: u64) ->
     run.failures.len()
 }
 
-/// Runs the six campaigns at 2048 executions each and returns 1 if any target failed.
+/// Runs the seven campaigns at 2048 executions each and returns 1 if any target failed.
 pub fn main() -> u8 needs { std.sys.Stdio } {
     provide { std.sys.SystemFs } {
         provide { std.sys.Clock.Live } {
@@ -37,8 +37,9 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
                     let d: u64 = run_target<FugueDelivery>("fugue-delivery", 45u64, execs) ?? 1u64
                     let e: u64 = run_target<StoreRoundTrip>("store-roundtrip", 46u64, execs) ?? 1u64
                     let f: u64 = run_target<MerkleSync>("merkle-sync", 47u64, execs) ?? 1u64
-                    let failures: u64 = a + b + c + d + e + f
-                    let line: str = "fibrine fuzz gate: 6 targets x ${execs} execs, failures=${failures}\n"
+                    let g: u64 = run_target<DocCodecRoundTrip>("doc-codec", 48u64, execs) ?? 1u64
+                    let failures: u64 = a + b + c + d + e + f + g
+                    let line: str = "fibrine fuzz gate: 7 targets x ${execs} execs, failures=${failures}\n"
                     try {
                         std.sys.Stdio.write_out(line)?
                     } catch { std.sys.IoError { .. } => return 1u8 }

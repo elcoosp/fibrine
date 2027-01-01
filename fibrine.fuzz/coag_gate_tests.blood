@@ -160,3 +160,27 @@ test "coag gate: Merkle range sync campaign finds no convergence violation" {
         }
     }
 }
+
+test "coag gate: document codec campaign finds no loss or drift" {
+    provide { std.sys.SystemFs } {
+        provide { std.sys.Clock.Live } {
+            provide { std.sys.SystemEnv } {
+                provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                    std.sys.Fs.make_dir_all(".coag/fibrine/doc-codec")?
+                    let run: coag.campaign.Run = coag.campaign.run<DocCodecRoundTrip>(coag.campaign.Options {
+                        name: "fibrine-doc-codec",
+                        seed: 48u64,
+                        workers: 2u64,
+                        max_execs: 512u64,
+                        stop_on_failure: false,
+                        corpus: coag.corpus.Options { dir: ".coag/fibrine/doc-codec", max_entries: 4096u64 },
+                        ledger: ".coag/fibrine/ledger-doc-codec.jsonl",
+                    })?
+                    assert run.failures.len() == 0u64
+                    assert run.stats.execs == 512u64
+    ratchet_gate("doc-codec")?
+                }
+            }
+        }
+    }
+}

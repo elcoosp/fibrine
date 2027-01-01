@@ -1,0 +1,133 @@
+namespace fibrine.fuzz
+
+/// A random collaborative document: 0..5 keys, each holding a signed int, a string, a bool, a
+/// one-level nested map or a text value of 0..4 characters.
+priv fn random_doc(mut tape: std.Tape) -> fibrine.doc.DocMap {
+    let m: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+    let n: u64 = tape.uint_span(0u64, 5u64)
+    for i in 0..n {
+        let key: str = "k${i}"
+        let kind: u64 = tape.uint_span(0u64, 4u64)
+        let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(tape.uint_span(1u64, 8u64), 1u32)
+        if kind == 0u64 {
+            let raw: i64 = tape.uint_span(0u64, 2000u64).to_i64()
+            fibrine.doc.DocMap.set_int(mut m, key, raw - 1000i64, stamp)
+        } else if kind == 1u64 {
+            fibrine.doc.DocMap.set_str(mut m, key, "v${i}", stamp)
+        } else if kind == 2u64 {
+            fibrine.doc.DocMap.set_bool(mut m, key, tape.uint_span(0u64, 1u64) == 1u64, stamp)
+        } else if kind == 4u64 {
+            let nested: fibrine.doc.DocMap = fibrine.doc.DocMap.new()
+            fibrine.doc.DocMap.set_int(mut nested, "n", tape.uint_span(0u64, 100u64).to_i64() - 50i64, stamp)
+            fibrine.doc.DocMap.set_map(mut m, key, nested, stamp)
+        } else {
+            let r: fibrine.text.TextReplica = fibrine.text.TextReplica.new(1u32)
+            let len: u64 = tape.uint_span(0u64, 4u64)
+            for _j in 0..len {
+                let _ops: Vec<fibrine.text.TextOp> = fibrine.text.TextReplica.insert(mut r, 0u64, "ab")
+            }
+            fibrine.doc.DocMap.set_text(mut m, key, r.rga, stamp)
+        }
+    }
+    m
+}
+
+priv fn try_encode_doc(m: fibrine.doc.DocMap) -> Option<Vec<u8>> {
+    try {
+        Option.Some { value: fibrine.store.encode_docmap(m)? }
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion { .. } => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+priv fn try_decode_doc(bytes: [u8]) -> Option<fibrine.doc.DocMap> {
+    try {
+        Option.Some { value: fibrine.store.decode_docmap(bytes)? }
+    } catch {
+        fibrine.store.StoreError.BadMagic => Option.None,
+        fibrine.store.StoreError.BadVersion { .. } => Option.None,
+        fibrine.store.StoreError.Truncated => Option.None,
+        fibrine.store.StoreError.TrailingBytes => Option.None,
+        fibrine.store.StoreError.Corrupt => Option.None,
+    }
+}
+
+/// Document codec round-trip: a random document encodes, decodes back equal and re-encodes to the
+/// same bytes; random byte buffers are refused with a typed error or decode canonically.
+@derive(Copy)
+pub struct DocCodecRoundTrip {}
+
+impl coag.campaign.Target for DocCodecRoundTrip {
+    fn name() -> str { "fibrine.doc-codec" }
+
+    fn run(mut tape: std.Tape, mut ctx: coag.campaign.Ctx) -> coag.campaign.Coverage {
+        let m: fibrine.doc.DocMap = random_doc(mut tape)
+        let encoded: Option<Vec<u8>> = try_encode_doc(m)
+        let bytes: Vec<u8> = match encoded {
+            Option.Some { value: b } => b,
+            Option.None => return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("encode")),
+                "encode_docmap refused a document built through the public API",
+            ),
+        }
+        let decoded: Option<fibrine.doc.DocMap> = try_decode_doc(bytes.clone())
+        let back: fibrine.doc.DocMap = match decoded {
+            Option.Some { value: d } => d,
+            Option.None => return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("decode")),
+                "decode_docmap refused encode_docmap's own bytes",
+            ),
+        }
+        if back != m {
+            return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("loss")),
+                "decoded document differs from the encoded document",
+            )
+        }
+        match try_encode_doc(back) {
+            Option.Some { value: again } => {
+                if again != bytes {
+                    return coag.campaign.Coverage.fail(
+                        verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("canonical")),
+                        "re-encoding changed the bytes",
+                    )
+                }
+            },
+            Option.None => return coag.campaign.Coverage.fail(
+                verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("re-encode")),
+                "encode_docmap refused the decoded document",
+            ),
+        }
+        let len: u64 = tape.uint_span(0u64, 40u64)
+        let junk: Vec<u8> = []
+        for _i in 0..len {
+            junk.push(tape.uint_span(0u64, 255u64).to_u8())
+        }
+        match try_decode_doc(junk.clone()) {
+            Option.None => (),
+            Option.Some { value: d } => match try_encode_doc(d) {
+                Option.Some { value: b } => {
+                    if b != junk {
+                        return coag.campaign.Coverage.fail(
+                            verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("junk-canonical")),
+                            "an accepted junk buffer did not re-encode to itself",
+                        )
+                    }
+                },
+                Option.None => return coag.campaign.Coverage.fail(
+                    verify.FailureId.invariant("fibrine.doc-codec", verify.FailureKind.Custom("junk-re-encode")),
+                    "an accepted junk buffer could not be re-encoded",
+                ),
+            },
+        }
+        let edges: Vec<coag.corpus.EdgeBucket> = [
+            coag.corpus.EdgeBucket { slot: m.entries.len().to_u32(), bucket: 1u8 },
+            coag.corpus.EdgeBucket { slot: 16u32, bucket: 1u8 },
+        ]
+        coag.campaign.Coverage.hit(edges)
+    }
+}
