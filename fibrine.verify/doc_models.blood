@@ -2,8 +2,9 @@
 ///
 /// Two replicas of a document over a fixed small universe: three keys (`k` for scalars, `c` for
 /// containers, `r` for rich text), two stamps per replica, two scalar values per kind, one nested
-/// map, a collaborative text over two fixed nodes, and a rich-text value per replica and variant
-/// that carries a tombstoned mark or a deleted node under two live marks. Actions write on either replica or merge in either
+/// map, a collaborative text over two fixed nodes, and two rich-text values per replica: one
+/// holding a tombstoned mark plus a live mark both replicas replay under one id with different
+/// payloads, the other a deleted node under two live marks plus a pending RGA tombstone. Actions write on either replica or merge in either
 /// direction; the invariants are the merge laws plus convergence.
 namespace fibrine.verify
 
@@ -31,16 +32,17 @@ priv fn doc_text_rga(n: u8) -> fibrine.text.Rga {
 }
 
 /// A rich-text value of the universe, distinct per replica and variant:
-/// - variant 0: one character with a bold mark it no longer carries (a tombstoned mark id in
-///   `removed`, nothing live);
-/// - variant 1: two characters, the first deleted (a deleted node in the sequence), the second
-///   covered by two live marks.
-/// Both replicas mint the same ids under different agents (characters, mark ids, tombstoned mark
-/// ids), so a merge keeps both sides. The RGA's pending-tombstone list stays empty: no id here
-/// is deleted before its node arrives (the store's hostile tests cover that path).
+/// - variant 0: one character, a bold mark it no longer carries (a tombstoned mark id in
+///   `removed`) and a live mark whose id both replicas mint with a different kind and stamp —
+///   the mark LWW conflict a merge has to resolve the same way whichever side it sees first;
+/// - variant 1: two characters, the first deleted, the second under two live marks, and a
+///   pending RGA tombstone (an id deleted before its node ever arrived).
+/// Both replicas mint the same character, mark and tombstone ids under different agents, so a
+/// merge keeps both sides. Only the shared mark id is deliberately one id under two payloads.
 priv fn doc_rich_text(replica: u32, variant: u8) -> fibrine.richtext.RichTextValue {
     let rt: fibrine.richtext.RichText = fibrine.richtext.RichText.new_agent(replica)
     let stamp: fibrine.core.Stamp = fibrine.core.Stamp.new(1u64, replica)
+    let shared: fibrine.core.OpId = fibrine.core.OpId.new(9u32, 3u64, 3u64)
     if variant == 0u8 {
         let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "a")
         match fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Bold, stamp) {
@@ -49,11 +51,28 @@ priv fn doc_rich_text(replica: u32, variant: u8) -> fibrine.richtext.RichTextVal
             },
             Option.None => {},
         }
+        let anchor: fibrine.core.OpId = fibrine.core.OpId.new(replica, 1u64, 1u64)
+        let kind: fibrine.richtext.Mark = if replica == 1u32 {
+            fibrine.richtext.Mark.Link { href: "x" }
+        } else {
+            fibrine.richtext.Mark.Comment { id: "y" }
+        }
+        fibrine.richtext.RichText.apply_mark(mut rt, fibrine.richtext.MarkOp {
+            id: shared,
+            mark: kind,
+            start: anchor,
+            end: anchor,
+            stamp: stamp,
+        })
     } else {
         let _ops: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.insert(mut rt, 0u64, "bc")
         let _del: Vec<fibrine.text.TextOp> = fibrine.richtext.RichText.delete(mut rt, 0u64, 1u64)
         let _m1: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Italic, stamp)
         let _m2: Option<fibrine.richtext.MarkOp> = fibrine.richtext.RichText.mark(mut rt, 0u64, 1u64, fibrine.richtext.Mark.Link { href: "x" }, fibrine.core.Stamp.new(2u64, replica))
+        fibrine.text.Rga.apply(mut rt.rga, fibrine.text.TextOp.Delete {
+            id: fibrine.core.OpId.new(replica, 9u64, 9u64),
+            target: fibrine.core.OpId.new(replica, 8u64, 8u64),
+        })
     }
     fibrine.richtext.RichText.value(rt)
 }

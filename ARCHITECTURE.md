@@ -185,7 +185,7 @@ restores the deleted ones; redo re-applies. Remote edits are untouched: undo is 
 | `RGA text` | 4 nodes (2 roots, 2 concurrent children), deletes, merges | `Proof.Proved` |
 | `Fugue text` | 4 nodes (root, right child, left child, anchored child), deletes, merges | `Proof.Proved` |
 | `rich-text marks` | 3 text nodes + 1 mark op, deletes, merges | `Proof.Proved` |
-| `DocMap` | 3 keys, scalars + nested map + text + rich-text value, both replicas (61 981 states) | `Proof.Proved` |
+| `DocMap` | 3 keys, scalars + nested map + text + rich-text values (marks, a mark LWW conflict, tombstones), both replicas (61 981 states) | `Proof.Proved` |
 
 Beyond convergence, `fibrine.verify` holds:
 
